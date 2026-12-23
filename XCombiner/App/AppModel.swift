@@ -301,7 +301,24 @@ final class AppModel {
 
     private func pollExternalSessions() async {
         guard screen == .workspace else { return }
-        await refreshSessions()
+        do {
+            let agents = try agentsClient?.fetch() ?? []
+            sessions = sessions.map { session in
+                var copy = session
+                if let agent = agents.first(where: { $0.sessionId == session.sessionId }) {
+                    copy.isExternal = true
+                    copy.status = agent.status == "waiting" ? .waiting : .working
+                    copy.waitingFor = agent.waitingFor
+                } else if copy.isExternal {
+                    copy.isExternal = false
+                    copy.status = .idle
+                    copy.waitingFor = nil
+                }
+                return copy
+            }
+        } catch {
+            errorMessage = "External sessions could not be checked."
+        }
     }
 
     private func closeIdleIfNeeded() async {
