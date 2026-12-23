@@ -1,0 +1,18 @@
+XCombiner is MIT-licensed. It depends on third-party software with separate terms.
+
+## Claude Agent SDK
+
+Package: `@anthropic-ai/claude-agent-sdk` 0.3.357
+License notice from the package:
+
+© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements outlined here:
+https://code.claude.com/docs/en/legal-and-compliance
+
+Those terms include Anthropic's Commercial Terms or Consumer Terms, the Usage Policy, and trademark rules. Claude Code itself is not bundled. XCombiner launches the user's unmodified Claude Code CLI. Each user signs in through Claude Code's own login flow. XCombiner does not collect, store, or forward Claude credentials.
+
+The SDK also depends on `@anthropic-ai/sdk` and related packages installed with it. Their license texts ship in `Helper/node_modules` at build time and are not committed.
+
+## Node.js
+
+The helper runs on Node.js. A release build may bundle a Node binary. Node.js is MIT-licensed:
+https://github.com/nodejs/node/blob/main/LICENSE
