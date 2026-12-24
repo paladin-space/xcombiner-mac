@@ -17,6 +17,11 @@ struct SettingsView: View {
                 Stepper("Close idle chats after \(model.idleTimeoutMinutes) min", value: $model.idleTimeoutMinutes, in: 1...120)
                 TextField("Default model", text: $model.modelName)
                 TextField("Default effort", text: $model.effort)
+                Picker("Permission mode", selection: $model.permissionMode) {
+                    Text("Ask before tools").tag("default")
+                    Text("Plan").tag("plan")
+                    Text("Accept edits").tag("acceptEdits")
+                }
             }
             Section("About") {
                 Text("XCombiner is MIT licensed.")

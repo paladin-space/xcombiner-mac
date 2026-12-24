@@ -12,6 +12,24 @@ struct WorkspaceView: View {
         .sheet(isPresented: $model.showSettings) {
             SettingsView(model: model)
         }
+        .alert("Switch model?", isPresented: $model.showModelWarning) {
+            Button("Cancel", role: .cancel) {
+                model.pendingModelName = nil
+            }
+            Button("Switch") {
+                Task { await model.confirmModelChange() }
+            }
+        } message: {
+            Text("Switching models mid-chat resets the prompt cache.")
+        }
+        .alert("Compact this chat?", isPresented: $model.showCompactConfirm) {
+            Button("Cancel", role: .cancel) {}
+            Button("Compact") {
+                Task { await model.confirmCompact() }
+            }
+        } message: {
+            Text(CompactPolicy.warning)
+        }
     }
 }
 
@@ -47,15 +65,18 @@ struct SidebarView: View {
                         }
                     }
                 }
-                Section(model.selectedFolder?.lastPathComponent ?? "Chats") {
-                    ForEach(model.sessions) { session in
-                        sessionRow(session)
+                ForEach(model.folders, id: \.path) { folder in
+                    Section(folder.lastPathComponent) {
+                        ForEach(model.sessions(in: folder)) { session in
+                            sessionRow(session)
+                        }
                     }
                 }
             }
             .listStyle(.sidebar)
             .onChange(of: model.selectedSessionId) { _, newValue in
-                guard let newValue, let session = model.sessions.first(where: { $0.sessionId == newValue }) else { return }
+                guard let newValue, model.shouldReloadHistory(for: newValue),
+                      let session = model.sessions.first(where: { $0.sessionId == newValue }) else { return }
                 Task { await model.openSession(session) }
             }
 
@@ -109,28 +130,40 @@ struct ChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let session = currentSession, session.isExternal {
-                TerminalBanner(session: session)
-            } else {
+            ChatHeader(model: model)
+            if model.currentSessionIsExternal || model.awaitingContinue {
+                TerminalBanner(model: model)
+            }
+            ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 14) {
+                        if model.canLoadEarlierHistory {
+                            Button("Load earlier") {
+                                Task { await model.loadEarlierHistory() }
+                            }
+                        }
                         ForEach(model.messages) { message in
                             MessageRow(message: message)
                         }
                         if !model.liveText.isEmpty {
                             MessageRow(message: ChatMessage(id: "live", role: "assistant", text: model.liveText, cards: []))
                         }
+                        Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(24)
                 }
+                .onChange(of: model.messages.count) { _, _ in
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+                .onChange(of: model.liveText) { _, _ in
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
+            }
+            if model.canSend {
                 composer
             }
         }
         .background(Theme.window)
-    }
-
-    private var currentSession: SessionSummary? {
-        model.sessions.first { $0.sessionId == model.selectedSessionId }
     }
 
     private var composer: some View {
@@ -155,15 +188,66 @@ struct ChatView: View {
                 TextField("Message Claude", text: $model.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .onSubmit { Task { await model.sendDraft() } }
+                if model.isWorking {
+                    Button("Stop") { Task { await model.interruptLive() } }
+                }
                 Button("Send") { Task { await model.sendDraft() } }
                     .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(12)
             .background(Theme.card)
             .clipShape(RoundedRectangle(cornerRadius: 12))
+            if model.queuedCount > 0 {
+                Text("\(model.queuedCount) message queued")
+                    .font(.caption)
+                    .foregroundStyle(Theme.muted)
+            }
         }
         .padding(16)
         .background(Theme.panel)
+    }
+}
+
+struct ChatHeader: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Picker("Model", selection: modelBinding) {
+                Text("Haiku").tag("haiku")
+                Text("Sonnet").tag("sonnet")
+                Text("Opus").tag("opus")
+            }
+            .pickerStyle(.menu)
+            .frame(width: 120)
+            Picker("Effort", selection: $model.effort) {
+                Text("Low").tag("low")
+                Text("Medium").tag("medium")
+                Text("High").tag("high")
+            }
+            .pickerStyle(.menu)
+            .frame(width: 120)
+            Picker("Mode", selection: $model.permissionMode) {
+                Text("Ask").tag("default")
+                Text("Plan").tag("plan")
+                Text("Accept edits").tag("acceptEdits")
+            }
+            .pickerStyle(.menu)
+            .frame(width: 140)
+            Spacer()
+            Button("Compact") { model.requestCompact() }
+                .disabled(!model.canSend)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Theme.panel)
+    }
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { model.modelName },
+            set: { model.requestModelChange($0) }
+        )
     }
 }
 
@@ -181,7 +265,7 @@ struct MessageRow: View {
             ForEach(message.cards) { card in
                 HStack {
                     Text(card.title).font(.system(.caption, design: .monospaced).weight(.semibold))
-                    Text(card.detail).font(.system(.caption, design: .monospaced)).lineLimit(1)
+                    Text(card.detail).font(.system(.caption, design: .monospaced)).lineLimit(2)
                 }
                 .padding(8)
                 .background(Theme.card)
@@ -193,20 +277,32 @@ struct MessageRow: View {
 }
 
 struct TerminalBanner: View {
-    let session: SessionSummary
+    @Bindable var model: AppModel
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("This session is open in Terminal")
-                .font(.title2.weight(.semibold))
-            Text("This session is open in Terminal. Close it there to continue here.")
-                .foregroundStyle(Theme.muted)
-            Text("Terminal")
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Theme.card)
-                .clipShape(Capsule())
+        VStack(alignment: .leading, spacing: 10) {
+            Text(model.currentSessionIsExternal
+                 ? "This session is open in Terminal. Close it there to continue here."
+                 : "This Terminal session is closed. Continue here or work in a copy.")
+                .foregroundStyle(Theme.text)
+            HStack {
+                if model.currentSessionIsExternal {
+                    Button("Work in a copy") {
+                        Task { await model.workInCopy() }
+                    }
+                } else if model.awaitingContinue {
+                    Button("Continue here") {
+                        Task { await model.continueHere() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Work in a copy") {
+                        Task { await model.workInCopy() }
+                    }
+                }
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.waitBackground)
     }
 }

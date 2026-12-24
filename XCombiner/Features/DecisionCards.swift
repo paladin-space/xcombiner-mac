@@ -118,7 +118,9 @@ struct PlanCard: View {
             TextField("Suggest changes", text: $suggestion)
                 .textFieldStyle(.roundedBorder)
             HStack {
-                Button("Keep planning") { onDecision(.keepPlanning(suggestion)) }
+                Button("Keep planning") { onDecision(.keepPlanning("")) }
+                Button("Suggest changes") { onDecision(.keepPlanning(suggestion)) }
+                    .disabled(suggestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Spacer()
                 Button("Approve plan") { onDecision(.approvePlan) }
                     .buttonStyle(.borderedProminent)
