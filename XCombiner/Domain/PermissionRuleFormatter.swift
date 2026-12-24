@@ -15,6 +15,16 @@ enum PermissionRuleFormatter {
         return toolName
     }
 
+    static func ruleValue(from suggestion: PermissionSuggestion, fallbackTool: String) -> (toolName: String, ruleContent: String?) {
+        let text = suggestion.ruleText
+        guard let open = text.firstIndex(of: "("), text.hasSuffix(")") else {
+            return (text.isEmpty ? fallbackTool : text, nil)
+        }
+        let tool = String(text[..<open])
+        let content = String(text[text.index(after: open)..<text.index(before: text.endIndex)])
+        return (tool.isEmpty ? fallbackTool : tool, content.isEmpty ? nil : content)
+    }
+
     private static func describeSuggestion(_ suggestion: [String: Any]) -> PermissionSuggestion? {
         let destination = suggestion["destination"] as? String ?? "session"
         guard let rules = suggestion["rules"] as? [[String: Any]], let first = rules.first else {

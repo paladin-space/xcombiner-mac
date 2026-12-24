@@ -56,6 +56,7 @@ async function dispatch(request) {
       return;
     case "interrupt":
       await sessions.get(request.sessionKey)?.interrupt();
+      writeMessage({ type: "interrupted", id: request.id || null, sessionKey: request.sessionKey });
       return;
     case "close":
       await closeSession(request.sessionKey);

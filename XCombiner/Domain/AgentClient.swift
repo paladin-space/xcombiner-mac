@@ -18,6 +18,7 @@ struct StartSessionRequest: Sendable {
     let effort: String
     let resumeSessionId: String?
     let fork: Bool
+    let permissionMode: String
 }
 
 enum AgentEvent: Sendable {

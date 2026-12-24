@@ -59,6 +59,7 @@ actor SDKAgentClient: AgentClient {
             "effort": request.effort,
             "cliPath": cliPath,
             "fork": request.fork,
+            "permissionMode": request.permissionMode,
         ]
         if let resume = request.resumeSessionId {
             payload["resume"] = resume
@@ -121,7 +122,12 @@ actor SDKAgentClient: AgentClient {
             return ["behavior": "allow", "updatedInput": input]
         case .alwaysAllow:
             let rules = request.suggestions.map { suggestion -> [String: Any] in
-                ["toolName": request.toolName, "ruleContent": suggestion.ruleText]
+                let parsed = PermissionRuleFormatter.ruleValue(from: suggestion, fallbackTool: request.toolName)
+                var rule: [String: Any] = ["toolName": parsed.toolName]
+                if let content = parsed.ruleContent {
+                    rule["ruleContent"] = content
+                }
+                return rule
             }
             return [
                 "behavior": "allow",
