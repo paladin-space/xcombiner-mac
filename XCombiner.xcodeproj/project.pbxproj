@@ -46,27 +46,31 @@
 				000000000000000000000066 /* XCombinerApp.swift */,
 				000000000000000000000068 /* AgentClient.swift */,
 				00000000000000000000006A /* CLIVersionPolicy.swift */,
-				00000000000000000000006C /* FolderTrustStore.swift */,
-				00000000000000000000006E /* IdleTimeoutPolicy.swift */,
-				000000000000000000000070 /* Models.swift */,
-				000000000000000000000072 /* PermissionRuleFormatter.swift */,
-				000000000000000000000074 /* QuestionAnswerFormatter.swift */,
-				000000000000000000000076 /* SessionResumeGuard.swift */,
-				000000000000000000000078 /* DecisionCards.swift */,
-				00000000000000000000007A /* OnboardingViews.swift */,
-				00000000000000000000007C /* RootView.swift */,
-				00000000000000000000007E /* SettingsView.swift */,
-				000000000000000000000080 /* WorkspaceView.swift */,
-				000000000000000000000082 /* AgentsJSONClient.swift */,
-				000000000000000000000084 /* CLILocator.swift */,
-				000000000000000000000086 /* ClaudeAuth.swift */,
-				000000000000000000000088 /* FileLock.swift */,
-				00000000000000000000008A /* HelperProcess.swift */,
-				00000000000000000000008C /* MCPAgentClient.swift */,
-				00000000000000000000008E /* NodeLocator.swift */,
-				000000000000000000000090 /* ProcessRunner.swift */,
-				000000000000000000000092 /* SDKAgentClient.swift */,
-				000000000000000000000094 /* Theme.swift */,
+				00000000000000000000006C /* CompactPolicy.swift */,
+				00000000000000000000006E /* ConcurrentSessionQueue.swift */,
+				000000000000000000000070 /* FolderTrustStore.swift */,
+				000000000000000000000072 /* HistoryPaging.swift */,
+				000000000000000000000074 /* IdleTimeoutPolicy.swift */,
+				000000000000000000000076 /* ModelSwitchPolicy.swift */,
+				000000000000000000000078 /* Models.swift */,
+				00000000000000000000007A /* PermissionRuleFormatter.swift */,
+				00000000000000000000007C /* QuestionAnswerFormatter.swift */,
+				00000000000000000000007E /* SessionResumeGuard.swift */,
+				000000000000000000000080 /* DecisionCards.swift */,
+				000000000000000000000082 /* OnboardingViews.swift */,
+				000000000000000000000084 /* RootView.swift */,
+				000000000000000000000086 /* SettingsView.swift */,
+				000000000000000000000088 /* WorkspaceView.swift */,
+				00000000000000000000008A /* AgentsJSONClient.swift */,
+				00000000000000000000008C /* CLILocator.swift */,
+				00000000000000000000008E /* ClaudeAuth.swift */,
+				000000000000000000000090 /* FileLock.swift */,
+				000000000000000000000092 /* HelperProcess.swift */,
+				000000000000000000000094 /* MCPAgentClient.swift */,
+				000000000000000000000096 /* NodeLocator.swift */,
+				000000000000000000000098 /* ProcessRunner.swift */,
+				00000000000000000000009A /* SDKAgentClient.swift */,
+				00000000000000000000009C /* Theme.swift */,
 			);
 			name = XCombiner;
 			sourceTree = "<group>";
@@ -74,7 +78,7 @@
 		00000000000000000000000D /* XCombinerTests */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000096 /* PolicyTests.swift */,
+				00000000000000000000009E /* PolicyTests.swift */,
 			);
 			name = XCombinerTests;
 			sourceTree = "<group>";
@@ -162,289 +166,341 @@
 		};
 
 
-		00000000000000000000006C /* FolderTrustStore.swift */ = {
+		00000000000000000000006C /* CompactPolicy.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = CompactPolicy.swift;
+			path = XCombiner/Domain/CompactPolicy.swift;
+			sourceTree = "<group>";
+		};
+		00000000000000000000006D /* CompactPolicy.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000006C /* CompactPolicy.swift */;
+		};
+
+
+		00000000000000000000006E /* ConcurrentSessionQueue.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = ConcurrentSessionQueue.swift;
+			path = XCombiner/Domain/ConcurrentSessionQueue.swift;
+			sourceTree = "<group>";
+		};
+		00000000000000000000006F /* ConcurrentSessionQueue.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 00000000000000000000006E /* ConcurrentSessionQueue.swift */;
+		};
+
+
+		000000000000000000000070 /* FolderTrustStore.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = FolderTrustStore.swift;
 			path = XCombiner/Domain/FolderTrustStore.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000006D /* FolderTrustStore.swift in Sources */ = {
+		000000000000000000000071 /* FolderTrustStore.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000006C /* FolderTrustStore.swift */;
+			fileRef = 000000000000000000000070 /* FolderTrustStore.swift */;
 		};
 
 
-		00000000000000000000006E /* IdleTimeoutPolicy.swift */ = {
+		000000000000000000000072 /* HistoryPaging.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = HistoryPaging.swift;
+			path = XCombiner/Domain/HistoryPaging.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000073 /* HistoryPaging.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000072 /* HistoryPaging.swift */;
+		};
+
+
+		000000000000000000000074 /* IdleTimeoutPolicy.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = IdleTimeoutPolicy.swift;
 			path = XCombiner/Domain/IdleTimeoutPolicy.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000006F /* IdleTimeoutPolicy.swift in Sources */ = {
+		000000000000000000000075 /* IdleTimeoutPolicy.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000006E /* IdleTimeoutPolicy.swift */;
+			fileRef = 000000000000000000000074 /* IdleTimeoutPolicy.swift */;
 		};
 
 
-		000000000000000000000070 /* Models.swift */ = {
+		000000000000000000000076 /* ModelSwitchPolicy.swift */ = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			name = ModelSwitchPolicy.swift;
+			path = XCombiner/Domain/ModelSwitchPolicy.swift;
+			sourceTree = "<group>";
+		};
+		000000000000000000000077 /* ModelSwitchPolicy.swift in Sources */ = {
+			isa = PBXBuildFile;
+			fileRef = 000000000000000000000076 /* ModelSwitchPolicy.swift */;
+		};
+
+
+		000000000000000000000078 /* Models.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = Models.swift;
 			path = XCombiner/Domain/Models.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000071 /* Models.swift in Sources */ = {
+		000000000000000000000079 /* Models.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000070 /* Models.swift */;
+			fileRef = 000000000000000000000078 /* Models.swift */;
 		};
 
 
-		000000000000000000000072 /* PermissionRuleFormatter.swift */ = {
+		00000000000000000000007A /* PermissionRuleFormatter.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = PermissionRuleFormatter.swift;
 			path = XCombiner/Domain/PermissionRuleFormatter.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000073 /* PermissionRuleFormatter.swift in Sources */ = {
+		00000000000000000000007B /* PermissionRuleFormatter.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000072 /* PermissionRuleFormatter.swift */;
+			fileRef = 00000000000000000000007A /* PermissionRuleFormatter.swift */;
 		};
 
 
-		000000000000000000000074 /* QuestionAnswerFormatter.swift */ = {
+		00000000000000000000007C /* QuestionAnswerFormatter.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = QuestionAnswerFormatter.swift;
 			path = XCombiner/Domain/QuestionAnswerFormatter.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000075 /* QuestionAnswerFormatter.swift in Sources */ = {
+		00000000000000000000007D /* QuestionAnswerFormatter.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000074 /* QuestionAnswerFormatter.swift */;
+			fileRef = 00000000000000000000007C /* QuestionAnswerFormatter.swift */;
 		};
 
 
-		000000000000000000000076 /* SessionResumeGuard.swift */ = {
+		00000000000000000000007E /* SessionResumeGuard.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = SessionResumeGuard.swift;
 			path = XCombiner/Domain/SessionResumeGuard.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000077 /* SessionResumeGuard.swift in Sources */ = {
+		00000000000000000000007F /* SessionResumeGuard.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000076 /* SessionResumeGuard.swift */;
+			fileRef = 00000000000000000000007E /* SessionResumeGuard.swift */;
 		};
 
 
-		000000000000000000000078 /* DecisionCards.swift */ = {
+		000000000000000000000080 /* DecisionCards.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = DecisionCards.swift;
 			path = XCombiner/Features/DecisionCards.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000079 /* DecisionCards.swift in Sources */ = {
+		000000000000000000000081 /* DecisionCards.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000078 /* DecisionCards.swift */;
+			fileRef = 000000000000000000000080 /* DecisionCards.swift */;
 		};
 
 
-		00000000000000000000007A /* OnboardingViews.swift */ = {
+		000000000000000000000082 /* OnboardingViews.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = OnboardingViews.swift;
 			path = XCombiner/Features/OnboardingViews.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000007B /* OnboardingViews.swift in Sources */ = {
+		000000000000000000000083 /* OnboardingViews.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000007A /* OnboardingViews.swift */;
+			fileRef = 000000000000000000000082 /* OnboardingViews.swift */;
 		};
 
 
-		00000000000000000000007C /* RootView.swift */ = {
+		000000000000000000000084 /* RootView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = RootView.swift;
 			path = XCombiner/Features/RootView.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000007D /* RootView.swift in Sources */ = {
+		000000000000000000000085 /* RootView.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000007C /* RootView.swift */;
+			fileRef = 000000000000000000000084 /* RootView.swift */;
 		};
 
 
-		00000000000000000000007E /* SettingsView.swift */ = {
+		000000000000000000000086 /* SettingsView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = SettingsView.swift;
 			path = XCombiner/Features/SettingsView.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000007F /* SettingsView.swift in Sources */ = {
+		000000000000000000000087 /* SettingsView.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000007E /* SettingsView.swift */;
+			fileRef = 000000000000000000000086 /* SettingsView.swift */;
 		};
 
 
-		000000000000000000000080 /* WorkspaceView.swift */ = {
+		000000000000000000000088 /* WorkspaceView.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = WorkspaceView.swift;
 			path = XCombiner/Features/WorkspaceView.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000081 /* WorkspaceView.swift in Sources */ = {
+		000000000000000000000089 /* WorkspaceView.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000080 /* WorkspaceView.swift */;
+			fileRef = 000000000000000000000088 /* WorkspaceView.swift */;
 		};
 
 
-		000000000000000000000082 /* AgentsJSONClient.swift */ = {
+		00000000000000000000008A /* AgentsJSONClient.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = AgentsJSONClient.swift;
 			path = XCombiner/Infrastructure/AgentsJSONClient.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000083 /* AgentsJSONClient.swift in Sources */ = {
+		00000000000000000000008B /* AgentsJSONClient.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000082 /* AgentsJSONClient.swift */;
+			fileRef = 00000000000000000000008A /* AgentsJSONClient.swift */;
 		};
 
 
-		000000000000000000000084 /* CLILocator.swift */ = {
+		00000000000000000000008C /* CLILocator.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = CLILocator.swift;
 			path = XCombiner/Infrastructure/CLILocator.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000085 /* CLILocator.swift in Sources */ = {
+		00000000000000000000008D /* CLILocator.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000084 /* CLILocator.swift */;
+			fileRef = 00000000000000000000008C /* CLILocator.swift */;
 		};
 
 
-		000000000000000000000086 /* ClaudeAuth.swift */ = {
+		00000000000000000000008E /* ClaudeAuth.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = ClaudeAuth.swift;
 			path = XCombiner/Infrastructure/ClaudeAuth.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000087 /* ClaudeAuth.swift in Sources */ = {
+		00000000000000000000008F /* ClaudeAuth.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000086 /* ClaudeAuth.swift */;
+			fileRef = 00000000000000000000008E /* ClaudeAuth.swift */;
 		};
 
 
-		000000000000000000000088 /* FileLock.swift */ = {
+		000000000000000000000090 /* FileLock.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = FileLock.swift;
 			path = XCombiner/Infrastructure/FileLock.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000089 /* FileLock.swift in Sources */ = {
+		000000000000000000000091 /* FileLock.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000088 /* FileLock.swift */;
+			fileRef = 000000000000000000000090 /* FileLock.swift */;
 		};
 
 
-		00000000000000000000008A /* HelperProcess.swift */ = {
+		000000000000000000000092 /* HelperProcess.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = HelperProcess.swift;
 			path = XCombiner/Infrastructure/HelperProcess.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000008B /* HelperProcess.swift in Sources */ = {
+		000000000000000000000093 /* HelperProcess.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000008A /* HelperProcess.swift */;
+			fileRef = 000000000000000000000092 /* HelperProcess.swift */;
 		};
 
 
-		00000000000000000000008C /* MCPAgentClient.swift */ = {
+		000000000000000000000094 /* MCPAgentClient.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = MCPAgentClient.swift;
 			path = XCombiner/Infrastructure/MCPAgentClient.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000008D /* MCPAgentClient.swift in Sources */ = {
+		000000000000000000000095 /* MCPAgentClient.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000008C /* MCPAgentClient.swift */;
+			fileRef = 000000000000000000000094 /* MCPAgentClient.swift */;
 		};
 
 
-		00000000000000000000008E /* NodeLocator.swift */ = {
+		000000000000000000000096 /* NodeLocator.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = NodeLocator.swift;
 			path = XCombiner/Infrastructure/NodeLocator.swift;
 			sourceTree = "<group>";
 		};
-		00000000000000000000008F /* NodeLocator.swift in Sources */ = {
+		000000000000000000000097 /* NodeLocator.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 00000000000000000000008E /* NodeLocator.swift */;
+			fileRef = 000000000000000000000096 /* NodeLocator.swift */;
 		};
 
 
-		000000000000000000000090 /* ProcessRunner.swift */ = {
+		000000000000000000000098 /* ProcessRunner.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = ProcessRunner.swift;
 			path = XCombiner/Infrastructure/ProcessRunner.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000091 /* ProcessRunner.swift in Sources */ = {
+		000000000000000000000099 /* ProcessRunner.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000090 /* ProcessRunner.swift */;
+			fileRef = 000000000000000000000098 /* ProcessRunner.swift */;
 		};
 
 
-		000000000000000000000092 /* SDKAgentClient.swift */ = {
+		00000000000000000000009A /* SDKAgentClient.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = SDKAgentClient.swift;
 			path = XCombiner/Infrastructure/SDKAgentClient.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000093 /* SDKAgentClient.swift in Sources */ = {
+		00000000000000000000009B /* SDKAgentClient.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000092 /* SDKAgentClient.swift */;
+			fileRef = 00000000000000000000009A /* SDKAgentClient.swift */;
 		};
 
 
-		000000000000000000000094 /* Theme.swift */ = {
+		00000000000000000000009C /* Theme.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = Theme.swift;
 			path = XCombiner/Shared/Theme.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000095 /* Theme.swift in Sources */ = {
+		00000000000000000000009D /* Theme.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000094 /* Theme.swift */;
+			fileRef = 00000000000000000000009C /* Theme.swift */;
 		};
 
 
-		000000000000000000000096 /* PolicyTests.swift */ = {
+		00000000000000000000009E /* PolicyTests.swift */ = {
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
 			name = PolicyTests.swift;
 			path = XCombinerTests/PolicyTests.swift;
 			sourceTree = "<group>";
 		};
-		000000000000000000000097 /* PolicyTests.swift in Sources */ = {
+		00000000000000000000009F /* PolicyTests.swift in Sources */ = {
 			isa = PBXBuildFile;
-			fileRef = 000000000000000000000096 /* PolicyTests.swift */;
+			fileRef = 00000000000000000000009E /* PolicyTests.swift */;
 		};
 
 
@@ -456,27 +512,31 @@
 				000000000000000000000067 /* XCombinerApp.swift in Sources */,
 				000000000000000000000069 /* AgentClient.swift in Sources */,
 				00000000000000000000006B /* CLIVersionPolicy.swift in Sources */,
-				00000000000000000000006D /* FolderTrustStore.swift in Sources */,
-				00000000000000000000006F /* IdleTimeoutPolicy.swift in Sources */,
-				000000000000000000000071 /* Models.swift in Sources */,
-				000000000000000000000073 /* PermissionRuleFormatter.swift in Sources */,
-				000000000000000000000075 /* QuestionAnswerFormatter.swift in Sources */,
-				000000000000000000000077 /* SessionResumeGuard.swift in Sources */,
-				000000000000000000000079 /* DecisionCards.swift in Sources */,
-				00000000000000000000007B /* OnboardingViews.swift in Sources */,
-				00000000000000000000007D /* RootView.swift in Sources */,
-				00000000000000000000007F /* SettingsView.swift in Sources */,
-				000000000000000000000081 /* WorkspaceView.swift in Sources */,
-				000000000000000000000083 /* AgentsJSONClient.swift in Sources */,
-				000000000000000000000085 /* CLILocator.swift in Sources */,
-				000000000000000000000087 /* ClaudeAuth.swift in Sources */,
-				000000000000000000000089 /* FileLock.swift in Sources */,
-				00000000000000000000008B /* HelperProcess.swift in Sources */,
-				00000000000000000000008D /* MCPAgentClient.swift in Sources */,
-				00000000000000000000008F /* NodeLocator.swift in Sources */,
-				000000000000000000000091 /* ProcessRunner.swift in Sources */,
-				000000000000000000000093 /* SDKAgentClient.swift in Sources */,
-				000000000000000000000095 /* Theme.swift in Sources */,
+				00000000000000000000006D /* CompactPolicy.swift in Sources */,
+				00000000000000000000006F /* ConcurrentSessionQueue.swift in Sources */,
+				000000000000000000000071 /* FolderTrustStore.swift in Sources */,
+				000000000000000000000073 /* HistoryPaging.swift in Sources */,
+				000000000000000000000075 /* IdleTimeoutPolicy.swift in Sources */,
+				000000000000000000000077 /* ModelSwitchPolicy.swift in Sources */,
+				000000000000000000000079 /* Models.swift in Sources */,
+				00000000000000000000007B /* PermissionRuleFormatter.swift in Sources */,
+				00000000000000000000007D /* QuestionAnswerFormatter.swift in Sources */,
+				00000000000000000000007F /* SessionResumeGuard.swift in Sources */,
+				000000000000000000000081 /* DecisionCards.swift in Sources */,
+				000000000000000000000083 /* OnboardingViews.swift in Sources */,
+				000000000000000000000085 /* RootView.swift in Sources */,
+				000000000000000000000087 /* SettingsView.swift in Sources */,
+				000000000000000000000089 /* WorkspaceView.swift in Sources */,
+				00000000000000000000008B /* AgentsJSONClient.swift in Sources */,
+				00000000000000000000008D /* CLILocator.swift in Sources */,
+				00000000000000000000008F /* ClaudeAuth.swift in Sources */,
+				000000000000000000000091 /* FileLock.swift in Sources */,
+				000000000000000000000093 /* HelperProcess.swift in Sources */,
+				000000000000000000000095 /* MCPAgentClient.swift in Sources */,
+				000000000000000000000097 /* NodeLocator.swift in Sources */,
+				000000000000000000000099 /* ProcessRunner.swift in Sources */,
+				00000000000000000000009B /* SDKAgentClient.swift in Sources */,
+				00000000000000000000009D /* Theme.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -484,7 +544,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				000000000000000000000097 /* PolicyTests.swift in Sources */,
+				00000000000000000000009F /* PolicyTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

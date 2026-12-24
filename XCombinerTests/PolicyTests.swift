@@ -57,6 +57,47 @@ struct PolicyTests {
         #expect(locator.locate() == "/usr/local/bin/claude")
     }
 
+    @Test func pagesHistoryByLoadedCount() {
+        #expect(HistoryPaging.nextOffset(loadedCount: 40) == 40)
+        #expect(HistoryPaging.hasMore(lastPageCount: 40))
+        #expect(!HistoryPaging.hasMore(lastPageCount: 12))
+        #expect(HistoryPaging.windowStart(scannedCount: 40) == 0)
+        #expect(HistoryPaging.windowStart(scannedCount: 160) == 40)
+        #expect(HistoryPaging.earlierOffset(currentStart: 40) == 0)
+        #expect(HistoryPaging.earlierOffset(currentStart: 0) == 0)
+    }
+
+    @Test func queuesWhenWorkingLimitIsReached() {
+        #expect(ConcurrentSessionQueue.canStart(workingCount: 4, limit: 5))
+        #expect(!ConcurrentSessionQueue.canStart(workingCount: 5, limit: 5))
+    }
+
+    @Test func warnsBeforeMidChatModelSwitch() {
+        #expect(ModelSwitchPolicy.needsWarning(chatHasTurns: true, currentModel: "haiku", nextModel: "sonnet"))
+        #expect(!ModelSwitchPolicy.needsWarning(chatHasTurns: false, currentModel: "haiku", nextModel: "sonnet"))
+        #expect(!ModelSwitchPolicy.needsWarning(chatHasTurns: true, currentModel: "haiku", nextModel: "haiku"))
+    }
+
+    @Test func neverCompactsAutomatically() {
+        #expect(!CompactPolicy.isAutomatic())
+        #expect(CompactPolicy.command == "/compact")
+    }
+
+    @Test func parsesAlwaysAllowRuleValue() {
+        let parsed = PermissionRuleFormatter.ruleValue(
+            from: PermissionSuggestion(ruleText: "Bash(python3:*)", destination: "session"),
+            fallbackTool: "Bash"
+        )
+        #expect(parsed.toolName == "Bash")
+        #expect(parsed.ruleContent == "python3:*")
+    }
+
+    @Test func keepsWaitingSessionsAlive() {
+        let start = Date(timeIntervalSince1970: 0)
+        let later = Date(timeIntervalSince1970: 10 * 60)
+        #expect(!IdleTimeoutPolicy.shouldClose(lastActivity: start, now: later, timeoutMinutes: 10, status: .waiting))
+    }
+
     @Test func trustsFoldersExplicitly() {
         let defaults = UserDefaults(suiteName: "xcombiner.tests.\(UUID().uuidString)")!
         let store = FolderTrustStore(defaults: defaults)
