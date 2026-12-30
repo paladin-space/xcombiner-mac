@@ -3,14 +3,17 @@ import Foundation
 struct AgentsJSONClient: Sendable {
     let cliPath: String
 
-    func fetch() throws -> [ExternalAgent] {
-        let result = try ProcessRunner.run(executable: cliPath, arguments: ["agents", "--json"])
-        guard let data = result.stdout.data(using: .utf8) else { return [] }
-        let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-        return rows.compactMap(parse)
+    func fetch() async throws -> [ExternalAgent] {
+        let path = cliPath
+        return try await Task.detached(priority: .utility) {
+            let result = try ProcessRunner.run(executable: path, arguments: ["agents", "--json"])
+            guard let data = result.stdout.data(using: .utf8) else { return [] }
+            let rows = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
+            return rows.compactMap(Self.parse)
+        }.value
     }
 
-    private func parse(_ row: [String: Any]) -> ExternalAgent? {
+    private static func parse(_ row: [String: Any]) -> ExternalAgent? {
         guard let sessionId = row["sessionId"] as? String else { return nil }
         return ExternalAgent(
             sessionId: sessionId,

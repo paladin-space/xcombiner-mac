@@ -13,7 +13,7 @@ struct PermissionCard: View {
                 .font(.system(.body, design: .monospaced))
                 .foregroundStyle(Theme.text)
             if let suggestion = request.suggestions.first {
-                Text("Always allow will save: \(suggestion.ruleText) in \(suggestion.destination)")
+                Text("Always allow will save \(suggestion.ruleText) for every chat.")
                     .font(.caption)
                     .foregroundStyle(Theme.muted)
             }
@@ -23,6 +23,37 @@ struct PermissionCard: View {
                 Spacer()
                 Button("Allow once") { onDecision(.allowOnce) }
                     .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(14)
+        .background(Theme.waitBackground)
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.wait.opacity(0.45)))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct ShellCommandCard: View {
+    let commands: [String]
+    let onRun: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Run this in your shell")
+                .font(.headline)
+                .foregroundStyle(Theme.wait)
+            Text("Claude asked you to run this outside the chat. Interactive logins open the Terminal tab.")
+                .font(.caption)
+                .foregroundStyle(Theme.muted)
+            ForEach(commands, id: \.self) { command in
+                HStack {
+                    Text(command)
+                        .font(.system(.body, design: .monospaced))
+                        .foregroundStyle(Theme.text)
+                        .textSelection(.enabled)
+                    Spacer()
+                    Button("Run") { onRun(command) }
+                        .buttonStyle(.borderedProminent)
+                }
             }
         }
         .padding(14)

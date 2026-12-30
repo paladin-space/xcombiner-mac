@@ -1,6 +1,11 @@
-import { listProjectSessions, loadSessionMessages } from "./history.mjs";
+import { listProjectSessions, loadSessionMessages, loadLatestSessionMessages } from "./history.mjs";
+import { listModels } from "./models.mjs";
 import { readLines, writeMessage } from "./protocol.mjs";
 import { LiveSession } from "./session.mjs";
+import { summarizeChat } from "./summarize.mjs";
+import { readUsageReport } from "./usage.mjs";
+
+enrichPath();
 
 const sessions = new Map();
 
@@ -45,6 +50,34 @@ async function dispatch(request) {
         messages: await loadSessionMessages(request),
       });
       return;
+    case "getLatestSessionMessages":
+      writeMessage({
+        type: "latestMessages",
+        id: request.id,
+        ...(await loadLatestSessionMessages(request)),
+      });
+      return;
+    case "summarize":
+      writeMessage({
+        type: "summary",
+        id: request.id,
+        text: await summarizeChat(request),
+      });
+      return;
+    case "getUsage":
+      writeMessage({
+        type: "usage",
+        id: request.id,
+        ...(await readUsageReport(request)),
+      });
+      return;
+    case "listModels":
+      writeMessage({
+        type: "models",
+        id: request.id,
+        models: await listModels(request),
+      });
+      return;
     case "start":
       startSession(request);
       return;
@@ -58,12 +91,25 @@ async function dispatch(request) {
       await sessions.get(request.sessionKey)?.interrupt();
       writeMessage({ type: "interrupted", id: request.id || null, sessionKey: request.sessionKey });
       return;
+    case "capabilities":
+      await writeCapabilities(request);
+      return;
     case "close":
       await closeSession(request.sessionKey);
       return;
     default:
       writeMessage({ type: "error", id: request.id || null, message: `Unknown request ${request.type}` });
   }
+}
+
+function enrichPath() {
+  const home = process.env.HOME || "";
+  const extras = [home ? `${home}/.local/bin` : "", "/usr/local/bin", "/opt/homebrew/bin"].filter(Boolean);
+  const directories = (process.env.PATH || "").split(":").filter(Boolean);
+  for (const directory of extras) {
+    if (!directories.includes(directory)) directories.unshift(directory);
+  }
+  process.env.PATH = directories.join(":");
 }
 
 function startSession(request) {
@@ -76,6 +122,34 @@ function startSession(request) {
   session.start();
   if (request.prompt) session.send(request.prompt);
   writeMessage({ type: "started", id: request.id, sessionKey: request.sessionKey });
+}
+
+async function writeCapabilities(request) {
+  const session = sessions.get(request.sessionKey);
+  if (!session) {
+    writeMessage({ type: "error", id: request.id || null, message: "Session is not live." });
+    return;
+  }
+  writeMessage({
+    type: "capabilities",
+    id: request.id,
+    sessionKey: request.sessionKey,
+    ...(await withTimeout(session.capabilities(), 15000)),
+  });
+}
+
+async function withTimeout(promise, ms) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("The session catalog timed out.")), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function closeSession(sessionKey) {

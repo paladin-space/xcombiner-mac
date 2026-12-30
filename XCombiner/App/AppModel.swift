@@ -9,6 +9,11 @@ enum AppScreen: Equatable {
     case workspace
 }
 
+private struct QueuedPrompt {
+    let chatId: String
+    let text: String
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -20,9 +25,34 @@ final class AppModel {
     var folders: [URL] = []
     var selectedFolder: URL?
     var sessions: [SessionSummary] = []
-    var selectedSessionId: String?
+    var selectedSessionId: String? {
+        didSet {
+            guard selectedSessionId != oldValue else { return }
+            sidebar.selectedSessionId = selectedSessionId
+        }
+    }
+    var panes: [ChatPane] = []
+    var focusedPaneId = UUID()
+    var splitRatio = ChatSplit.defaultRatio
     var messages: [ChatMessage] = []
-    var draft: String = ""
+    var visibleMessages: [ChatMessage] = []
+    var draft: String = "" {
+        didSet {
+            guard draft != oldValue else { return }
+            persistSelectedDraft()
+            syncSlashPalette()
+        }
+    }
+    var slashPaletteVisible = false
+    var slashPaletteDismissed = false
+    var slashPaletteTab: SlashPaletteTab = .commands
+    var slashSelection = 0
+    var slashCatalog = SessionCatalog.empty
+    var slashCatalogLoading = false
+    var slashCatalogError: String?
+    var slashCatalogSessionKey: String?
+    var slashCatalogLoaded = false
+    var slashCatalogTaskRunning = false
     var liveText: String = ""
     var pendingPermission: PermissionRequest?
     var pendingQuestions: [UserQuestion] = []
@@ -33,9 +63,16 @@ final class AppModel {
     var concurrentLimit = 5
     var idleTimeoutMinutes = IdleTimeoutPolicy.defaultMinutes
     var modelName = "haiku"
+    var availableModels: [CatalogModel] = ModelCatalog.fallback
+    var availableModelsFolder: String?
+    var availableModelsLoading = false
     var effort = "low"
     var permissionMode = "default"
+    var alwaysAllowRules: [AlwaysAllowRule] = []
     var showSettings = false
+    var usageSnapshot: UsageSnapshot?
+    var isLoadingUsage = false
+    var usageLoadError: String?
     var showModelWarning = false
     var pendingModelName: String?
     var showCompactConfirm = false
@@ -43,21 +80,89 @@ final class AppModel {
     var isWorking = false
     var awaitingContinue = false
     var queuedCount = 0
+    var searchQuery = "" {
+        didSet {
+            guard searchQuery != oldValue else { return }
+            rebuildSidebar()
+        }
+    }
+    var focusSearch = false {
+        didSet {
+            guard focusSearch != oldValue else { return }
+            sidebar.focusSearch = focusSearch
+        }
+    }
+    var groupingMode: GroupingMode = .project
+    var groupingRules: [GroupingRule] = []
+    var unmatchedPlacement: UnmatchedPlacement = .project
+    var showRulesEditor = false
+    var leftPanelVisible = true
+    var rightPanelVisible = true
+    var rightPanelTab = "Files"
+    var rightPanelWidth = RightPanelLayout.minWidth
+    var notesText = ""
+    var isSummarizingNotes = false
+    var showNotesSummaryConfirm = false
+    var showNotesSummaryPreview = false
+    var notesSummaryDraft = ""
+    let terminal = TerminalSession()
+    var terminalOutputReady = false
+    var showTerminalShareConfirm = false
+    var terminalShareDraft = ""
+    var collapsedGroups: Set<String> = [] {
+        didSet {
+            guard collapsedGroups != oldValue else { return }
+            sidebar.collapsedGroups = collapsedGroups
+        }
+    }
+    var transcriptStyle: TranscriptStyle = .compact
+    var actionNotificationsEnabled = true
+    var turnStartedAt: Date?
+    var expandedGroups: Set<String> = []
+    var expandedCalls: Set<String> = []
+    var expandedPastes: Set<String> = []
+    var transcriptProjectPath = ""
+    var visibleSessions: [SessionSummary] = []
+    var needsYou: [SessionSummary] = []
+    var chatGroups: [ChatGroup] = []
+    let sidebar = SidebarStore()
 
-    private var client: (any AgentClient)?
+    init() {
+        let chatId = ChatSplit.newChatId()
+        let pane = ChatPane(id: UUID(), chatId: chatId)
+        panes = [pane]
+        focusedPaneId = pane.id
+        chats[chatId] = ChatRuntime(
+            sessionId: nil,
+            cwd: URL(fileURLWithPath: "/"),
+            modelName: modelName,
+            effort: effort,
+            permissionMode: permissionMode
+        )
+    }
+
+    var isSplit: Bool { panes.count > 1 }
+
+    var visibleSessionIds: Set<String> {
+        ChatSplitLayout.visibleSessionIds(in: panes)
+    }
+
+    var client: (any AgentClient)?
     private var agentsClient: AgentsJSONClient?
-    private var liveKey: String?
-    private var liveSessionId: String?
+    var chats: [String: ChatRuntime] = [:]
+    private var keyToChatId: [String: String] = [:]
+    private var eventTasks: [String: Task<Void, Never>] = [:]
     private var pollTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
-    private var lastActivity = Date()
-    private var liveStatus: SessionStatus = .idle
-    private var historyStartOffset = 0
-    private var queuedSends: [String] = []
+    private var flushTask: Task<Void, Never>?
+    private var queuedSends: [QueuedPrompt] = []
     private var previouslyExternalIds: Set<String> = []
     private var ownedSessionIds: Set<String> = []
-    private let trustStore = FolderTrustStore()
-    private var eventTask: Task<Void, Never>?
+    let trustStore = FolderTrustStore()
+    private let groupingStore = GroupingStore()
+    private let notesStore = NotesStore()
+    private let alwaysAllowStore = AlwaysAllowStore()
+    private let actionNotifier = ActionNotifier()
     private let folderDefaultsKey = "workingFolderPaths"
 
     var currentSessionIsExternal: Bool {
@@ -68,16 +173,132 @@ final class AppModel {
         !currentSessionIsExternal && !awaitingContinue
     }
 
+    func rebuildSidebar() {
+        let nextVisible = sessions.filter { session in
+            let project = folders.first { $0.path == session.cwd }?.lastPathComponent ?? session.cwd
+            return SessionSearch.matches(session, query: searchQuery, projectName: project)
+        }
+        let nextNeedsYou = NeedsYouNavigation.waitingSessions(from: nextVisible)
+        let nextGroups = ChatGrouping.groups(
+            sessions: nextVisible,
+            folders: folders,
+            mode: groupingMode,
+            rules: groupingRules,
+            unmatched: unmatchedPlacement
+        )
+        if nextVisible != visibleSessions { visibleSessions = nextVisible }
+        if nextNeedsYou != needsYou { needsYou = nextNeedsYou }
+        if nextGroups != chatGroups { chatGroups = nextGroups }
+        publishSidebar()
+        publishActionNotifications()
+    }
+
+    func openSessionFromNotification(_ sessionId: String) {
+        rememberDraft(for: selectedSessionId)
+        if let session = sessions.first(where: { $0.sessionId == sessionId }) {
+            selectedSessionId = sessionId
+            Task { await openSession(session) }
+            return
+        }
+        guard let chat = chats[sessionId] else { return }
+        selectedSessionId = sessionId
+        Task {
+            await openSession(SessionSummary(
+                sessionId: sessionId,
+                title: "New chat",
+                cwd: chat.cwd.path,
+                gitBranch: nil,
+                lastModified: Date(),
+                status: chat.status,
+                isExternal: false,
+                waitingFor: chat.waitingFor
+            ))
+        }
+    }
+
+    func answerPermissionFromNotification(sessionId: String, action: String, requestId: String?) async {
+        guard let decision = ActionNotificationPolicy.decision(for: action) else { return }
+        guard let chat = chats[sessionId], let request = chat.pendingPermission else {
+            openSessionFromNotification(sessionId)
+            return
+        }
+        if let requestId, request.id != requestId {
+            openSessionFromNotification(sessionId)
+            return
+        }
+        if !chat.pendingQuestions.isEmpty || chat.pendingPlan != nil {
+            openSessionFromNotification(sessionId)
+            return
+        }
+        await answerPermission(decision, sessionId: sessionId)
+    }
+
+    func resizeRightPanel(to width: CGFloat, available: CGFloat, leftWidth: CGFloat) {
+        let chatMin = isSplit ? ChatSplit.minPaneWidth * 2 + ChatSplit.dividerWidth : RightPanelLayout.minChatWidth
+        rightPanelWidth = RightPanelLayout.clamped(width, available: available, leftWidth: leftWidth, chatMinWidth: chatMin)
+        UserDefaults.standard.set(Double(rightPanelWidth), forKey: "rightPanelWidth")
+    }
+
+    func setActionNotificationsEnabled(_ enabled: Bool) {
+        actionNotificationsEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "actionNotificationsEnabled")
+        if enabled {
+            Task { await actionNotifier.requestAuthorizationIfNeeded() }
+        }
+        publishActionNotifications()
+    }
+
+    func publishSidebar() {
+        if sidebar.userName != userName { sidebar.userName = userName }
+        if sidebar.searchQuery != searchQuery { sidebar.searchQuery = searchQuery }
+        if sidebar.focusSearch != focusSearch { sidebar.focusSearch = focusSearch }
+        if sidebar.groupingMode != groupingMode { sidebar.groupingMode = groupingMode }
+        if sidebar.needsYou != needsYou { sidebar.needsYou = needsYou }
+        if sidebar.chatGroups != chatGroups { sidebar.chatGroups = chatGroups }
+        if sidebar.collapsedGroups != collapsedGroups { sidebar.collapsedGroups = collapsedGroups }
+        if sidebar.selectedSessionId != selectedSessionId { sidebar.selectedSessionId = selectedSessionId }
+        if sidebar.visibleSessionIds != visibleSessionIds { sidebar.visibleSessionIds = visibleSessionIds }
+    }
+
+    var changedFiles: [SessionFile] {
+        SessionFileIndex.changedFiles(in: messages)
+    }
+
+    var visibleLiveText: String {
+        TranscriptFilter.visibleText(liveText, role: "assistant")
+    }
+
+    var selectedSession: SessionSummary? {
+        sessions.first { $0.sessionId == selectedSessionId }
+    }
+
+    var isNewChatCanvas: Bool {
+        guard visibleMessages.isEmpty && visibleLiveText.isEmpty else { return false }
+        if selectedSessionId == nil { return true }
+        return sessions.contains { $0.sessionId == selectedSessionId } == false
+    }
+
     func bootstrap() async {
         userName = NSFullUserName()
+        publishSidebar()
+        await Task.detached(priority: .userInitiated) {
+            ProcessPath.prepareLoginPath()
+        }.value
         restoreFolders()
+        restoreGrouping()
+        restoreTranscriptStyle()
+        restoreActionNotifications()
+        restoreRightPanelWidth()
+        restoreSplitRatio()
+        alwaysAllowRules = alwaysAllowStore.rules()
+        await actionNotifier.prepare()
         guard let path = CLILocator().locate() else {
             screen = .install
             return
         }
         cliPath = path
         do {
-            try applyCLIStatus(path: path)
+            try await applyCLIStatus(path: path)
             if screen == .install { return }
             try startClient(cliPath: path)
             startPolling()
@@ -117,6 +338,11 @@ final class AppModel {
 
     func selectFolder(_ url: URL) {
         selectedFolder = url
+        if let chatId = currentChatId(), ChatSplit.isPlaceholder(chatId) {
+            updateChat(chatId) { runtime in
+                if runtime.sessionId == nil { runtime.cwd = url }
+            }
+        }
         if trustStore.isTrusted(url) {
             Task { await openFolder(url) }
         } else {
@@ -135,111 +361,222 @@ final class AppModel {
         selectedFolder = url
         screen = .workspace
         await refreshSessions()
+        await loadAvailableModels()
     }
 
     func refreshSessions() async {
         guard let client else { return }
         do {
-            let agents = try agentsClient?.fetch() ?? []
+            let agents = try await agentsClient?.fetch() ?? []
             var combined: [SessionSummary] = []
             for folder in folders where trustStore.isTrusted(folder) {
                 let listed = try await client.listSessions(in: folder, limit: 50, offset: 0)
                 combined.append(contentsOf: listed.map { markExternal($0, agents: agents) })
             }
-            sessions = combined.sorted { $0.lastModified > $1.lastModified }
+            let next = combined.sorted { $0.lastModified > $1.lastModified }
+            if next != sessions {
+                sessions = next
+            }
+            applyLiveStatuses()
             rememberExternalClosures()
+            rebuildSidebar()
         } catch {
-            errorMessage = "Past chats could not be loaded."
+            errorMessage = "Past chats could not be loaded. \(error.localizedDescription)"
         }
     }
 
     func sessions(in folder: URL) -> [SessionSummary] {
-        sessions.filter { $0.cwd == folder.path }
+        visibleSessions.filter { $0.cwd == folder.path }
     }
 
-    func shouldReloadHistory(for sessionId: String) -> Bool {
-        !(liveKey != nil && (liveSessionId == sessionId || liveSessionId == nil))
+    func rememberDraft(for chatId: String?) {
+        if let chatId {
+            updateChat(chatId) { $0.draft = draft }
+            return
+        }
+        updateSelected { $0.draft = draft }
     }
 
     func openSession(_ session: SessionSummary) async {
+        persistSelectedDraft()
+        saveNotes()
+        switch ChatSplitLayout.opening(chatId: session.sessionId, panes: panes, focusedPaneId: focusedPaneId) {
+        case .focus(let paneId):
+            focusedPaneId = paneId
+        case .replace(let paneId, let chatId):
+            assignChat(chatId, to: paneId)
+        }
         selectedSessionId = session.sessionId
-        if liveKey == nil {
-            liveSessionId = session.sessionId
-        }
         selectedFolder = folders.first { $0.path == session.cwd } ?? selectedFolder
-        messages = []
-        liveText = ""
-        historyStartOffset = 0
-        canLoadEarlierHistory = false
-        awaitingContinue = !session.isExternal && previouslyExternalIds.contains(session.sessionId)
-        pendingPermission = nil
-        pendingQuestions = []
-        pendingPlan = nil
-        guard let client else { return }
-        do {
-            try await loadLatestHistory(sessionId: session.sessionId, directory: URL(fileURLWithPath: session.cwd), client: client)
-        } catch {
-            errorMessage = "This chat could not be opened."
+        if chats[session.sessionId] == nil {
+            var chat = makeChat(cwd: URL(fileURLWithPath: session.cwd), sessionId: session.sessionId)
+            chat.awaitingContinue = !session.isExternal && previouslyExternalIds.contains(session.sessionId)
+            chats[session.sessionId] = chat
+            publishSelection()
+            guard let client else { return }
+            do {
+                try await loadLatestHistory(chatId: session.sessionId, client: client)
+            } catch {
+                errorMessage = "This chat could not be opened."
+            }
         }
+        pruneUnusedPlaceholderChats()
+        publishSelection()
+        loadNotes()
+        publishSidebar()
     }
 
     func loadEarlierHistory() async {
-        guard canLoadEarlierHistory, let sessionId = selectedSessionId, let client else { return }
-        let directory = selectedFolder ?? URL(fileURLWithPath: sessions.first { $0.sessionId == sessionId }?.cwd ?? "")
-        let offset = HistoryPaging.earlierOffset(currentStart: historyStartOffset)
+        await loadEarlierHistory(paneId: focusedPaneId)
+    }
+
+    func loadEarlierHistory(paneId: UUID) async {
+        guard let chatId = paneChatId(paneId), var chat = chats[chatId], chat.canLoadEarlierHistory, let client else { return }
+        let offset = HistoryPaging.earlierOffset(currentStart: chat.historyStartOffset)
         do {
             let page = try await client.loadMessages(
-                sessionId: sessionId,
-                in: directory,
-                limit: historyStartOffset - offset,
+                sessionId: chatId,
+                in: chat.cwd,
+                limit: chat.historyStartOffset - offset,
                 offset: offset
             )
-            messages.insert(contentsOf: page, at: 0)
-            historyStartOffset = offset
-            canLoadEarlierHistory = historyStartOffset > 0
+            chat.messages.insert(contentsOf: page, at: 0)
+            chat.historyStartOffset = offset
+            chat.canLoadEarlierHistory = chat.historyStartOffset > 0
+            chats[chatId] = chat
+            publishSelection()
         } catch {
             errorMessage = "Earlier messages could not be loaded."
         }
     }
 
     func startNewChat() {
-        if liveStatus == .idle, let liveKey {
-            Task { try? await client?.close(sessionKey: liveKey) }
-            self.liveKey = nil
-        }
+        persistSelectedDraft()
+        saveNotes()
+        let chatId = ChatSplit.newChatId()
+        chats[chatId] = makeChat(cwd: selectedFolder ?? folders.first ?? URL(fileURLWithPath: "/"), sessionId: nil)
+        assignChat(chatId, to: focusedPaneId)
+        pruneUnusedPlaceholderChats()
         selectedSessionId = nil
-        liveSessionId = nil
-        messages = []
-        liveText = ""
         draft = ""
-        pendingPermission = nil
-        pendingQuestions = []
-        pendingPlan = nil
-        isWorking = false
-        awaitingContinue = false
-        canLoadEarlierHistory = false
+        notesText = ""
+        publishSelection()
+        publishSidebar()
+    }
+
+    func setGroupingMode(_ mode: GroupingMode) {
+        groupingMode = mode
+        persistGrouping()
+        rebuildSidebar()
+    }
+
+    func persistGrouping() {
+        groupingStore.save(GroupingSnapshot(mode: groupingMode, rules: groupingRules, unmatched: unmatchedPlacement))
+        rebuildSidebar()
+    }
+
+    func addGroupingRule() {
+        groupingRules.append(GroupingRule())
+        persistGrouping()
+    }
+
+    func moveGroupingRule(id: UUID, direction: Int) {
+        guard let index = groupingRules.firstIndex(where: { $0.id == id }) else { return }
+        let target = index + direction
+        guard groupingRules.indices.contains(target) else { return }
+        groupingRules.swapAt(index, target)
+        persistGrouping()
+    }
+
+    func deleteGroupingRule(id: UUID) {
+        groupingRules.removeAll { $0.id == id }
+        persistGrouping()
+    }
+
+    func matchingRuleCount(_ rule: GroupingRule) -> Int {
+        sessions.filter { session in
+            guard session.status != .waiting else { return false }
+            let project = ChatGrouping.projectName(for: session, folders: folders)
+            return ChatGrouping.matchingRule(for: session, projectName: project, rules: groupingRules)?.id == rule.id
+        }.count
+    }
+
+    func toggleGroup(_ name: String) {
+        if collapsedGroups.contains(name) {
+            collapsedGroups.remove(name)
+        } else {
+            collapsedGroups.insert(name)
+        }
+    }
+
+    func saveNotes() {
+        guard let selectedSessionId else { return }
+        notesStore.save(sessionId: selectedSessionId, text: notesText)
+    }
+
+    func loadNotes() {
+        notesText = selectedSessionId.map { notesStore.load(sessionId: $0) } ?? ""
+    }
+
+    private func restoreGrouping() {
+        let snapshot = groupingStore.load()
+        groupingMode = snapshot.mode
+        groupingRules = snapshot.rules
+        unmatchedPlacement = snapshot.unmatched
+        rebuildSidebar()
+    }
+
+    func updateEffort(_ value: String) {
+        effort = value
+        updateSelected { $0.effort = value }
+    }
+
+    func updatePermissionMode(_ value: String) {
+        permissionMode = value
+        updateSelected { $0.permissionMode = value }
     }
 
     func sendDraft() async {
+        if slashPaletteVisible {
+            applySlashSelection()
+            return
+        }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         draft = ""
-        await send(text)
+        persistSelectedDraft()
+        if let command = BangCommand.command(from: text) {
+            await runBang(command, chatId: currentChatId())
+            return
+        }
+        await send(text, chatId: currentChatId())
     }
 
     func interruptLive() async {
-        guard let liveKey, let client else { return }
-        try? await client.interrupt(sessionKey: liveKey)
-        isWorking = false
-        liveStatus = .idle
+        await interruptWorkingSessions()
+    }
+
+    func interruptWorkingSessions() async {
+        guard let client else { return }
+        for (chatId, chat) in chats where chat.status == .working || chat.status == .waiting {
+            if let key = chat.sessionKey {
+                try? await client.interrupt(sessionKey: key)
+            }
+            updateChat(chatId) {
+                $0.status = .idle
+                $0.clearPermissions()
+            }
+        }
+        publishSelection()
     }
 
     func continueHere() async {
         guard let sessionId = selectedSessionId else { return }
         do {
-            try await resume(sessionId: sessionId, prompt: nil, fork: false)
-            awaitingContinue = false
+            try await resume(chatId: sessionId, sessionId: sessionId, prompt: nil, fork: false)
+            updateChat(sessionId) { $0.awaitingContinue = false }
             previouslyExternalIds.remove(sessionId)
+            publishSelection()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -247,14 +584,71 @@ final class AppModel {
 
     func workInCopy() async {
         guard let sessionId = selectedSessionId else { return }
-        messages = []
-        liveText = ""
         do {
-            try await resume(sessionId: sessionId, prompt: nil, fork: true)
-            awaitingContinue = false
+            try await resume(chatId: sessionId, sessionId: sessionId, prompt: nil, fork: true)
+            publishSelection()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func continueInTerminal(paneId: UUID) async {
+        focusPane(paneId)
+        guard let cliPath else {
+            errorMessage = "Claude CLI was not found."
+            return
+        }
+        guard let chatId = paneChatId(paneId) else { return }
+        let chat = chats[chatId]
+        let session = sessions.first { $0.sessionId == chatId }
+        guard let sessionId = TerminalHandoff.sessionId(chatId: chatId, sessionId: chat?.sessionId ?? session?.sessionId) else {
+            errorMessage = "Send a message first so this chat has a session to resume."
+            return
+        }
+        let cwd = chat?.cwd.path ?? session?.cwd ?? selectedFolder?.path
+        guard let cwd else { return }
+        if session?.isExternal == true {
+            do {
+                try await SystemTerminal.activate()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            return
+        }
+        do {
+            if let key = chat?.sessionKey, let client {
+                if chat?.status == .working || chat?.status == .waiting {
+                    try await client.interrupt(sessionKey: key)
+                }
+                try await client.close(sessionKey: key)
+                detachLive(chatId: chatId, sessionKey: key)
+            }
+            ownedSessionIds.remove(sessionId)
+            try await waitUntilSessionIsFree(sessionId)
+            guard let command = TerminalHandoff.command(cliPath: cliPath, cwd: cwd, sessionId: sessionId) else {
+                errorMessage = "This chat cannot be resumed in Terminal."
+                return
+            }
+            try await SystemTerminal.open(command: command)
+            await refreshSessions()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func waitUntilSessionIsFree(_ sessionId: String) async throws {
+        for _ in 0..<10 {
+            let agents = try await agentsClient?.fetch() ?? []
+            if SessionResumeGuard.canResume(sessionId: sessionId, agents: agents) {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw NSError(
+            domain: "XCombiner",
+            code: 9,
+            userInfo: [NSLocalizedDescriptionKey: "This session is still running. Close it, then try Terminal again."]
+        )
     }
 
     func requestModelChange(_ next: String) {
@@ -263,16 +657,16 @@ final class AppModel {
             showModelWarning = true
             return
         }
-        modelName = next
+        applyModel(next)
     }
 
     func confirmModelChange() async {
         if let pendingModelName {
-            modelName = pendingModelName
+            applyModel(pendingModelName)
         }
         pendingModelName = nil
         showModelWarning = false
-        await restartIdleLiveSessionForModelChange()
+        await restartIdleSelectedSessionForModelChange()
     }
 
     func requestCompact() {
@@ -281,32 +675,110 @@ final class AppModel {
 
     func confirmCompact() async {
         showCompactConfirm = false
-        await send(CompactPolicy.command)
+        await send(CompactPolicy.command, chatId: currentChatId())
     }
 
     func answerPermission(_ decision: PermissionDecision) async {
-        guard let pendingPermission, let client else { return }
+        guard let pendingPermission else { return }
+        await answerPermission(decision, sessionId: currentChatId(), request: pendingPermission)
+    }
+
+    func answerPermission(_ decision: PermissionDecision, sessionId: String?) async {
+        guard let sessionId, let request = chats[sessionId]?.pendingPermission else { return }
+        await answerPermission(decision, sessionId: sessionId, request: request)
+    }
+
+    private func answerPermission(_ decision: PermissionDecision, sessionId: String?, request: PermissionRequest) async {
+        if case .alwaysAllow = decision {
+            alwaysAllowStore.add(AlwaysAllowPolicy.rules(from: request))
+            alwaysAllowRules = alwaysAllowStore.rules()
+        }
+        await sendPermission(decision, request: request, chatId: sessionId)
+    }
+
+    func removeAlwaysAllowRule(_ rule: AlwaysAllowRule) {
+        alwaysAllowStore.remove(rule)
+        alwaysAllowRules = alwaysAllowStore.rules()
+    }
+
+    func addAllowedCommand(_ raw: String) {
+        guard let rule = AllowedCommand.rule(from: raw) else { return }
+        alwaysAllowStore.add([rule])
+        alwaysAllowRules = alwaysAllowStore.rules()
+    }
+
+    var allowedCommandRules: [AlwaysAllowRule] {
+        alwaysAllowRules.filter(AllowedCommand.isCommandRule)
+    }
+
+    var otherAlwaysAllowRules: [AlwaysAllowRule] {
+        alwaysAllowRules.filter { !AllowedCommand.isCommandRule($0) }
+    }
+
+    @discardableResult
+    private func sendPermission(_ decision: PermissionDecision, request: PermissionRequest, chatId: String? = nil) async -> Bool {
+        guard let client else { return false }
         do {
             try await client.answerPermission(
-                sessionKey: pendingPermission.sessionKey,
-                requestId: pendingPermission.id,
+                sessionKey: request.sessionKey,
+                requestId: request.id,
                 decision: decision,
-                request: pendingPermission
+                request: request
             )
-            self.pendingPermission = nil
-            pendingQuestions = []
-            pendingPlan = nil
-            liveStatus = .working
-            isWorking = true
-            lastActivity = Date()
+            let resolvedChatId = chatId ?? keyToChatId[request.sessionKey]
+            if let resolvedChatId {
+                updateChat(resolvedChatId) { runtime in
+                    runtime.permissionQueue.remove(id: request.id)
+                    runtime.showCurrentPermission()
+                    if runtime.permissionQueue.isEmpty {
+                        runtime.status = .working
+                    }
+                    runtime.lastActivity = Date()
+                }
+                await allowQueuedPermissions(chatId: resolvedChatId)
+            }
+            applyLiveStatuses()
+            publishSelection()
+            return true
         } catch {
+            if let resolvedChatId = chatId ?? keyToChatId[request.sessionKey] {
+                updateChat(resolvedChatId) { runtime in
+                    runtime.permissionQueue.restoreFront(request)
+                    runtime.showCurrentPermission()
+                }
+                applyLiveStatuses()
+                publishSelection()
+            }
             errorMessage = "The permission answer could not be sent."
+            return false
         }
     }
 
-    private func applyCLIStatus(path: String) throws {
+    private func allowQueuedPermissions(chatId: String) async {
+        while let request = chat(chatId)?.permissionQueue.current,
+              AlwaysAllowPolicy.allows(request, rules: alwaysAllowStore.rules()) {
+            let sent = await sendPermission(.allowOnce, request: request, chatId: chatId)
+            if !sent { break }
+        }
+    }
+
+    func selectNextWaiting() {
+        rememberDraft(for: selectedSessionId)
+        guard let nextId = NeedsYouNavigation.nextSessionId(after: selectedSessionId, in: sessions),
+              let session = sessions.first(where: { $0.sessionId == nextId }) else { return }
+        Task { await openSession(session) }
+    }
+
+    func requestSearchFocus() {
+        leftPanelVisible = true
+        focusSearch = true
+    }
+
+    private func applyCLIStatus(path: String) async throws {
         let auth = ClaudeAuth(cliPath: path)
-        cliVersion = try auth.version()
+        cliVersion = try await Task.detached(priority: .userInitiated) {
+            try auth.version()
+        }.value
         switch CLIVersionPolicy.evaluate(cliVersion) {
         case .supported:
             cliWarning = nil
@@ -318,7 +790,10 @@ final class AppModel {
             errorMessage = cliWarning
             return
         }
-        if try auth.isLoggedIn() {
+        let loggedIn = try await Task.detached(priority: .userInitiated) {
+            try auth.isLoggedIn()
+        }.value
+        if loggedIn {
             screen = folders.isEmpty ? .folder : .workspace
         } else {
             screen = .login
@@ -334,69 +809,88 @@ final class AppModel {
         }
     }
 
-    private func send(_ text: String) async {
-        guard let selectedFolder, let client else { return }
-        if !trustStore.isTrusted(selectedFolder) {
-            trustFolder = selectedFolder
+    func send(_ text: String, chatId: String?, recordUserMessage: Bool = true) async {
+        guard let client else { return }
+        if recordUserMessage, let command = BangCommand.command(from: text) {
+            await runBang(command, chatId: chatId)
             return
         }
-        guard canSend else {
+        let resolvedId = chatId ?? ensureNewChatId(folder: selectedFolder ?? URL(fileURLWithPath: "/"))
+        if ChatSplit.isPlaceholder(resolvedId), let selectedFolder {
+            updateChat(resolvedId) { runtime in
+                if runtime.sessionId == nil { runtime.cwd = selectedFolder }
+            }
+        }
+        let folder = chat(resolvedId)?.cwd ?? selectedFolder
+        guard let folder else { return }
+        if !trustStore.isTrusted(folder) {
+            trustFolder = folder
+            return
+        }
+        let targetExternal = sessions.first { $0.sessionId == resolvedId }?.isExternal == true
+        let targetAwaiting = chat(resolvedId)?.awaitingContinue == true
+        guard !targetExternal && !targetAwaiting else {
             errorMessage = "This session is open in Terminal. Close it there to continue here."
             return
         }
-        if liveKey == nil, !ConcurrentSessionQueue.canStart(workingCount: workingSessionCount(), limit: concurrentLimit) {
-            queuedSends.append(text)
+        let live = chats[resolvedId]?.isLive == true
+        if !live, !ConcurrentSessionQueue.canStart(workingCount: workingSessionCount(), limit: concurrentLimit) {
+            queuedSends.append(QueuedPrompt(chatId: resolvedId, text: text))
             queuedCount = queuedSends.count
             errorMessage = "Working session limit reached. This message is queued."
             return
         }
-        if text != CompactPolicy.command {
-            messages.append(ChatMessage(id: UUID().uuidString, role: "user", text: text, cards: []))
+        updateChat(resolvedId) { runtime in
+            if recordUserMessage, text != CompactPolicy.command {
+                runtime.messages.append(ChatMessage(id: UUID().uuidString, role: "user", text: text, cards: []))
+            }
+            runtime.lastActivity = Date()
+            runtime.status = .working
+            runtime.turnStartedAt = Date()
         }
-        lastActivity = Date()
-        liveStatus = .working
-        isWorking = true
+        publishSelection()
         do {
-            if let liveKey {
-                try await client.send(sessionKey: liveKey, text: text)
+            if let key = chat(resolvedId)?.sessionKey {
+                try await client.send(sessionKey: key, text: text)
                 return
             }
-            if let liveSessionId {
-                try await resume(sessionId: liveSessionId, prompt: text, fork: false)
+            if let sessionId = chat(resolvedId)?.sessionId {
+                try await resume(chatId: resolvedId, sessionId: sessionId, prompt: text, fork: false)
                 return
             }
-            try await start(prompt: text, resume: nil, fork: false)
+            try await start(chatId: resolvedId, prompt: text, resume: nil, fork: false)
         } catch {
-            isWorking = false
-            liveStatus = .idle
+            updateChat(resolvedId) { $0.status = .idle }
+            publishSelection()
             errorMessage = error.localizedDescription
         }
     }
 
-    private func start(prompt: String?, resume: String?, fork: Bool) async throws {
-        guard let client, let selectedFolder else { return }
+    func start(chatId: String, prompt: String?, resume: String?, fork: Bool) async throws {
+        guard let client, let chat = chat(chatId) else { return }
         let key = UUID().uuidString
-        liveKey = key
+        updateChat(chatId) { $0.sessionKey = key }
+        keyToChatId[key] = chatId
         let stream = try await client.startSession(
             StartSessionRequest(
                 sessionKey: key,
-                cwd: selectedFolder,
+                cwd: chat.cwd,
                 prompt: prompt ?? "",
-                model: modelName,
-                effort: effort,
+                model: chat.modelName,
+                effort: chat.effort,
                 resumeSessionId: resume,
                 fork: fork,
-                permissionMode: permissionMode
+                permissionMode: chat.permissionMode
             )
         )
-        eventTask?.cancel()
-        eventTask = Task { await consume(stream) }
+        eventTasks[key]?.cancel()
+        eventTasks[key] = Task { await consume(stream, sessionKey: key) }
     }
 
-    private func resume(sessionId: String, prompt: String?, fork: Bool) async throws {
+    func resume(chatId: String, sessionId: String, prompt: String?, fork: Bool) async throws {
         guard let cliPath else { return }
         if !fork {
-            let agents = try AgentsJSONClient(cliPath: cliPath).fetch()
+            let agents = try await AgentsJSONClient(cliPath: cliPath).fetch()
             guard SessionResumeGuard.canResume(sessionId: sessionId, agents: agents) else {
                 throw NSError(
                     domain: "XCombiner",
@@ -406,107 +900,170 @@ final class AppModel {
             }
         }
         if fork {
-            liveSessionId = nil
-            selectedSessionId = nil
+            let copyId = "copy-\(UUID().uuidString)"
+            var copy = makeChat(cwd: chat(chatId)?.cwd ?? selectedFolder ?? URL(fileURLWithPath: "/"), sessionId: nil)
+            copy.messages = []
+            chats[copyId] = copy
+            assignChat(copyId, to: focusedPaneId)
+            selectedSessionId = copyId
+            try await start(chatId: copyId, prompt: prompt, resume: sessionId, fork: true)
+            return
         }
-        try await start(prompt: prompt, resume: sessionId, fork: fork)
+        try await start(chatId: chatId, prompt: prompt, resume: sessionId, fork: false)
     }
 
-    private func consume(_ stream: AsyncStream<AgentEvent>) async {
+    private func consume(_ stream: AsyncStream<AgentEvent>, sessionKey: String) async {
         for await event in stream {
-            lastActivity = Date()
+            guard let chatId = keyToChatId[sessionKey] else { continue }
+            updateChat(chatId) { $0.lastActivity = Date() }
             switch event {
             case .stream(_, let sessionId, let text):
-                rememberSessionId(sessionId)
-                liveText += text
+                rememberSessionId(sessionId, chatId: chatId, sessionKey: sessionKey)
+                updateChat(chatId) { $0.pendingStream = StreamCoalescer.append(text, onto: $0.pendingStream) }
+                scheduleFlush()
+            case .toolResults(_, let results):
+                updateChat(chatId) { runtime in
+                    for result in results { runtime.pendingResults[result.toolUseId] = result }
+                    runtime.messages = ToolResultBinder.apply(Array(runtime.pendingResults.values), to: runtime.messages)
+                }
+                publishSelection()
             case .assistant(_, let sessionId, let text, let cards):
-                rememberSessionId(sessionId)
-                appendAssistant(text: text, cards: cards)
+                rememberSessionId(sessionId, chatId: chatId, sessionKey: sessionKey)
+                flushChat(chatId)
+                updateChat(chatId) { runtime in
+                    guard !text.isEmpty || !cards.isEmpty else { return }
+                    runtime.messages.append(ChatMessage(id: UUID().uuidString, role: "assistant", text: text, cards: cards))
+                    runtime.messages = ToolResultBinder.apply(Array(runtime.pendingResults.values), to: runtime.messages)
+                    runtime.liveText = ""
+                }
+                publishSelection()
             case .permission(let request):
-                pendingPermission = request
-                pendingQuestions = Self.questions(from: request)
-                pendingPlan = Self.plan(from: request)
-                liveStatus = .waiting
-                isWorking = false
+                flushChat(chatId)
+                if AlwaysAllowPolicy.allows(request, rules: alwaysAllowStore.rules()) {
+                    await sendPermission(.allowOnce, request: request, chatId: chatId)
+                    continue
+                }
+                updateChat(chatId) { runtime in
+                    runtime.permissionQueue.enqueue(request)
+                    runtime.showCurrentPermission()
+                }
+                applyLiveStatuses()
+                publishSelection()
             case .result(_, let sessionId, let text):
-                rememberSessionId(sessionId)
-                finishTurn(text: text)
+                rememberSessionId(sessionId, chatId: chatId, sessionKey: sessionKey)
+                if slashCatalogSessionKey == sessionKey {
+                    slashCatalogLoaded = false
+                }
+                flushChat(chatId)
+                updateChat(chatId) { runtime in
+                    if runtime.messages.last?.role != "assistant", !text.isEmpty {
+                        runtime.messages.append(ChatMessage(id: UUID().uuidString, role: "assistant", text: text, cards: []))
+                    }
+                    runtime.liveText = ""
+                    runtime.status = .idle
+                    runtime.turnStartedAt = nil
+                    runtime.clearPermissions()
+                }
+                applyLiveStatuses()
+                publishSelection()
+                if slashPaletteVisible {
+                    Task { await loadSlashCatalog() }
+                }
                 await refreshSessions()
                 await drainQueue()
             case .failed(_, let message):
                 errorMessage = message
-                liveKey = nil
-                isWorking = false
-                liveStatus = .idle
+                detachLive(chatId: chatId, sessionKey: sessionKey)
             case .closed:
-                liveKey = nil
-                isWorking = false
-                liveStatus = .idle
+                detachLive(chatId: chatId, sessionKey: sessionKey)
             case .started:
                 break
             }
         }
     }
 
-    private func rememberSessionId(_ sessionId: String?) {
-        liveSessionId = sessionId ?? liveSessionId
-        if let liveSessionId {
-            ownedSessionIds.insert(liveSessionId)
-        }
-        if selectedSessionId == nil {
-            selectedSessionId = liveSessionId
+    private func rememberSessionId(_ sessionId: String?, chatId: String, sessionKey: String) {
+        guard let sessionId else { return }
+        ownedSessionIds.insert(sessionId)
+        updateChat(chatId) { $0.sessionId = sessionId }
+        if chatId != sessionId {
+            rekeyChat(from: chatId, to: sessionId, sessionKey: sessionKey)
+            Task { await refreshSessions() }
         }
     }
 
-    private func appendAssistant(text: String, cards: [ChatCard]) {
-        guard !text.isEmpty || !cards.isEmpty else { return }
-        messages.append(ChatMessage(id: UUID().uuidString, role: "assistant", text: text, cards: cards))
-        liveText = ""
+    private func rekeyChat(from oldId: String, to newId: String, sessionKey: String) {
+        guard var chat = chats.removeValue(forKey: oldId) else { return }
+        chat.sessionId = newId
+        chats[newId] = chat
+        keyToChatId[sessionKey] = newId
+        terminal.rekey(from: oldId, to: newId)
+        rekeyPanes(from: oldId, to: newId)
+        if selectedSessionId == nil || selectedSessionId == oldId || paneChatId(focusedPaneId) == newId {
+            selectedSessionId = newId
+            notesStore.move(from: oldId, to: newId)
+            if notesText.isEmpty {
+                loadNotes()
+            } else {
+                notesStore.save(sessionId: newId, text: notesText)
+            }
+        }
+        queuedSends = queuedSends.map { item in
+            item.chatId == oldId ? QueuedPrompt(chatId: newId, text: item.text) : item
+        }
     }
 
-    private func finishTurn(text: String) {
-        if messages.last?.role != "assistant", !text.isEmpty {
-            messages.append(ChatMessage(id: UUID().uuidString, role: "assistant", text: text, cards: []))
+    private func detachLive(chatId: String, sessionKey: String) {
+        eventTasks[sessionKey] = nil
+        keyToChatId[sessionKey] = nil
+        updateChat(chatId) { runtime in
+            runtime.sessionKey = nil
+            runtime.status = .idle
+            runtime.liveText = ""
+            runtime.pendingStream = ""
+            runtime.clearPermissions()
         }
-        liveText = ""
-        liveStatus = .idle
-        isWorking = false
+        applyLiveStatuses()
+        publishSelection()
+        if slashCatalogSessionKey == sessionKey {
+            slashCatalog = .empty
+            slashCatalogLoaded = false
+            slashCatalogSessionKey = nil
+        }
     }
 
     private func drainQueue() async {
         guard !queuedSends.isEmpty else { return }
+        guard ConcurrentSessionQueue.canStart(workingCount: workingSessionCount(), limit: concurrentLimit) else { return }
         let next = queuedSends.removeFirst()
         queuedCount = queuedSends.count
-        await send(next)
+        await send(next.text, chatId: next.chatId)
     }
 
     private func workingSessionCount() -> Int {
-        liveStatus == .working || liveStatus == .waiting ? 1 : 0
+        chats.values.filter { $0.status == .working || $0.status == .waiting }.count
     }
 
-    private func loadLatestHistory(sessionId: String, directory: URL, client: any AgentClient) async throws {
-        var scanned: [ChatMessage] = []
-        var offset = 0
-        while !HistoryPaging.reachedScanCap(scannedCount: scanned.count) {
-            let page = try await client.loadMessages(
-                sessionId: sessionId,
-                in: directory,
-                limit: HistoryPaging.pageSize,
-                offset: offset
-            )
-            scanned.append(contentsOf: page)
-            offset += page.count
-            if !HistoryPaging.hasMore(lastPageCount: page.count) { break }
+    private func loadLatestHistory(chatId: String, client: any AgentClient) async throws {
+        guard var chat = chats[chatId], let sessionId = chat.sessionId else { return }
+        let tail = try await client.loadLatestMessages(
+            sessionId: sessionId,
+            in: chat.cwd,
+            limit: HistoryPaging.initialWindowSize
+        )
+        chat.historyStartOffset = tail.offset
+        chat.messages = tail.messages
+        chat.canLoadEarlierHistory = tail.offset > 0
+        chats[chatId] = chat
+        publishSelection()
+    }
+
+    private func restartIdleSelectedSessionForModelChange() async {
+        guard let chat = selectedChat(), chat.status == .idle, let key = chat.sessionKey, let client else { return }
+        try? await client.close(sessionKey: key)
+        if let chatId = currentChatId() {
+            detachLive(chatId: chatId, sessionKey: key)
         }
-        historyStartOffset = HistoryPaging.windowStart(scannedCount: scanned.count)
-        messages = Array(scanned.dropFirst(historyStartOffset))
-        canLoadEarlierHistory = historyStartOffset > 0
-    }
-
-    private func restartIdleLiveSessionForModelChange() async {
-        guard liveStatus == .idle, let liveKey, let client else { return }
-        try? await client.close(sessionKey: liveKey)
-        self.liveKey = nil
     }
 
     private func startClient(cliPath: String) throws {
@@ -541,24 +1098,32 @@ final class AppModel {
     private func pollExternalSessions() async {
         guard screen == .workspace else { return }
         do {
-            let agents = try agentsClient?.fetch() ?? []
-            sessions = sessions.map { markExternal($0, agents: agents) }
+            let agents = try await agentsClient?.fetch() ?? []
+            let next = sessions.map { markExternal($0, agents: agents) }
+            if next != sessions {
+                sessions = next
+            }
+            applyLiveStatuses()
             rememberExternalClosures()
+            rebuildSidebar()
         } catch {
             errorMessage = "External sessions could not be checked."
         }
     }
 
     private func closeIdleIfNeeded() async {
-        guard let liveKey, let client else { return }
-        if IdleTimeoutPolicy.shouldClose(
-            lastActivity: lastActivity,
-            now: Date(),
-            timeoutMinutes: idleTimeoutMinutes,
-            status: liveStatus
-        ) {
-            try? await client.close(sessionKey: liveKey)
-            self.liveKey = nil
+        guard let client else { return }
+        for (chatId, chat) in chats {
+            guard let key = chat.sessionKey else { continue }
+            if IdleTimeoutPolicy.shouldClose(
+                lastActivity: chat.lastActivity,
+                now: Date(),
+                timeoutMinutes: idleTimeoutMinutes,
+                status: chat.status
+            ) {
+                try? await client.close(sessionKey: key)
+                detachLive(chatId: chatId, sessionKey: key)
+            }
         }
     }
 
@@ -576,14 +1141,116 @@ final class AppModel {
         return copy
     }
 
+    private func applyLiveStatuses() {
+        let next = sessions.map { session in
+            guard let chat = chats[session.sessionId], !session.isExternal else { return session }
+            var copy = session
+            copy.status = chat.status
+            copy.waitingFor = chat.waitingFor ?? session.waitingFor
+            return copy
+        }
+        if next != sessions {
+            sessions = next
+        }
+        rebuildSidebar()
+    }
+
     private func rememberExternalClosures() {
         let externalIds = Set(sessions.filter(\.isExternal).map(\.sessionId))
         previouslyExternalIds.formUnion(externalIds)
-        if let selectedSessionId, previouslyExternalIds.contains(selectedSessionId), !externalIds.contains(selectedSessionId), liveKey == nil {
-            awaitingContinue = true
+        for pane in panes {
+            let chatId = pane.chatId
+            if previouslyExternalIds.contains(chatId), !externalIds.contains(chatId), chats[chatId]?.isLive != true {
+                updateChat(chatId) { $0.awaitingContinue = true }
+            }
+            if sessions.first(where: { $0.sessionId == chatId })?.isExternal == true {
+                updateChat(chatId) { $0.awaitingContinue = false }
+            }
         }
-        if currentSessionIsExternal {
-            awaitingContinue = false
+        publishSelection()
+        publishActionNotifications()
+    }
+
+    func setTranscriptStyle(_ style: TranscriptStyle) {
+        transcriptStyle = style
+        UserDefaults.standard.set(style.rawValue, forKey: "transcriptStyle")
+    }
+
+    func toggleExpandedGroup(_ id: String) {
+        toggleExpanded(\.expandedGroups, id: id)
+    }
+
+    func toggleExpandedCall(_ id: String) {
+        toggleExpanded(\.expandedCalls, id: id)
+    }
+
+    func toggleExpandedPaste(_ id: String) {
+        toggleExpanded(\.expandedPastes, id: id)
+    }
+
+    private func toggleExpanded(_ keyPath: WritableKeyPath<ChatRuntime, Set<String>>, id: String) {
+        updateSelected { chat in
+            if chat[keyPath: keyPath].contains(id) {
+                chat[keyPath: keyPath].remove(id)
+            } else {
+                chat[keyPath: keyPath].insert(id)
+            }
+        }
+        publishSelection()
+    }
+
+    private func restoreTranscriptStyle() {
+        guard let raw = UserDefaults.standard.string(forKey: "transcriptStyle"),
+              let style = TranscriptStyle(rawValue: raw) else { return }
+        transcriptStyle = style
+    }
+
+    private func restoreRightPanelWidth() {
+        let stored = UserDefaults.standard.double(forKey: "rightPanelWidth")
+        if stored > 0 {
+            rightPanelWidth = RightPanelLayout.clamped(CGFloat(stored), available: 1600, leftWidth: 288)
+        }
+    }
+
+    private func restoreSplitRatio() {
+        let stored = UserDefaults.standard.double(forKey: "chatSplitRatio")
+        if stored > 0 {
+            splitRatio = ChatSplit.clampedRatio(CGFloat(stored))
+        }
+    }
+
+    private func restoreActionNotifications() {
+        if UserDefaults.standard.object(forKey: "actionNotificationsEnabled") != nil {
+            actionNotificationsEnabled = UserDefaults.standard.bool(forKey: "actionNotificationsEnabled")
+        }
+    }
+
+    private func publishActionNotifications() {
+        let awaiting = Set(chats.compactMap { id, chat in chat.awaitingContinue ? id : nil })
+        actionNotifier.sync(
+            items: ActionNotificationPolicy.items(
+                sessions: sessions,
+                awaitingContinueIds: awaiting,
+                liveWaiting: liveNotificationItems()
+            ),
+            enabled: actionNotificationsEnabled,
+            selectedSessionId: selectedSessionId,
+            visibleSessionIds: visibleSessionIds
+        )
+    }
+
+    private func liveNotificationItems() -> [ActionNotificationItem] {
+        chats.compactMap { id, chat in
+            guard chat.status == .waiting, let permission = chat.pendingPermission else { return nil }
+            let title = sessions.first { $0.sessionId == id }?.title ?? "New chat"
+            return ActionNotificationItem(
+                sessionId: id,
+                title: title,
+                reason: chat.waitingFor ?? "permission",
+                requestId: permission.id,
+                detail: permission.detail,
+                toolName: permission.toolName
+            )
         }
     }
 
@@ -595,30 +1262,122 @@ final class AppModel {
         let paths = UserDefaults.standard.stringArray(forKey: folderDefaultsKey) ?? []
         folders = paths.map { URL(fileURLWithPath: $0) }
         selectedFolder = folders.first
+        rebuildSidebar()
     }
 
-    private static func questions(from request: PermissionRequest) -> [UserQuestion] {
-        guard request.toolName == "AskUserQuestion",
-              let data = request.inputJSON.data(using: .utf8),
-              let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let questions = input["questions"] as? [[String: Any]] else { return [] }
-        return questions.map { question in
-            let options = (question["options"] as? [[String: Any]] ?? []).map {
-                UserQuestionOption(label: $0["label"] as? String ?? "", description: $0["description"] as? String ?? "")
-            }
-            return UserQuestion(
-                question: question["question"] as? String ?? "",
-                header: question["header"] as? String ?? "",
-                options: options,
-                multiSelect: question["multiSelect"] as? Bool ?? false
-            )
+    func makeChat(cwd: URL, sessionId: String?) -> ChatRuntime {
+        ChatRuntime(
+            sessionId: sessionId,
+            cwd: cwd,
+            modelName: modelName,
+            effort: effort,
+            permissionMode: permissionMode
+        )
+    }
+
+    func currentChatId() -> String? {
+        paneChatId(focusedPaneId)
+    }
+
+    func ensureNewChatId(folder: URL) -> String {
+        let chatId = paneChatId(focusedPaneId) ?? ChatSplit.newChatId()
+        if chats[chatId] == nil {
+            chats[chatId] = makeChat(cwd: folder, sessionId: nil)
+            assignChat(chatId, to: focusedPaneId)
+        } else if ChatSplit.isPlaceholder(chatId) {
+            updateChat(chatId) { $0.cwd = folder }
+        }
+        return chatId
+    }
+
+    func selectedChat() -> ChatRuntime? {
+        currentChatId().flatMap { chats[$0] }
+    }
+
+    func paneChatId(_ paneId: UUID) -> String? {
+        panes.first { $0.id == paneId }?.chatId
+    }
+
+    func chat(_ chatId: String) -> ChatRuntime? {
+        chats[chatId]
+    }
+
+    func updateChat(_ chatId: String, mutate: (inout ChatRuntime) -> Void) {
+        guard var chat = chats[chatId] else { return }
+        mutate(&chat)
+        chats[chatId] = chat
+    }
+
+    func updateSelected(mutate: (inout ChatRuntime) -> Void) {
+        guard let chatId = currentChatId() else { return }
+        if chats[chatId] == nil {
+            chats[chatId] = makeChat(cwd: selectedFolder ?? URL(fileURLWithPath: "/"), sessionId: nil)
+        }
+        updateChat(chatId, mutate: mutate)
+    }
+
+    func persistSelectedDraft() {
+        updateSelected { $0.draft = draft }
+    }
+
+    private func applyModel(_ next: String) {
+        modelName = next
+        updateSelected { $0.modelName = next }
+    }
+
+    func publishSelection() {
+        let chat = selectedChat()
+        let nextMessages = ToolResultBinder.bind(chat?.messages ?? [])
+        if nextMessages != messages { messages = nextMessages }
+        let nextVisible = TranscriptFilter.visibleMessages(from: messages)
+        if nextVisible != visibleMessages { visibleMessages = nextVisible }
+        let nextLive = chat?.liveText ?? ""
+        if nextLive != liveText { liveText = nextLive }
+        pendingPermission = chat?.pendingPermission
+        pendingQuestions = chat?.pendingQuestions ?? []
+        pendingPlan = chat?.pendingPlan
+        canLoadEarlierHistory = chat?.canLoadEarlierHistory ?? false
+        isWorking = chat?.isWorking ?? false
+        turnStartedAt = chat?.turnStartedAt
+        expandedGroups = chat?.expandedGroups ?? []
+        expandedCalls = chat?.expandedCalls ?? []
+        expandedPastes = chat?.expandedPastes ?? []
+        transcriptProjectPath = chat?.cwd.path ?? selectedFolder?.path ?? ""
+        awaitingContinue = chat?.awaitingContinue ?? false
+        let nextDraft = chat?.draft ?? draft
+        if nextDraft != draft {
+            slashPaletteDismissed = false
+            draft = nextDraft
+        }
+        if let chat {
+            modelName = chat.modelName
+            effort = chat.effort
+            permissionMode = chat.permissionMode
+        }
+        syncTerminalSession()
+    }
+
+    private func scheduleFlush() {
+        guard flushTask == nil else { return }
+        flushTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: StreamCoalescer.flushIntervalNanoseconds)
+            await self?.flushAll()
         }
     }
 
-    private static func plan(from request: PermissionRequest) -> PlanApproval? {
-        guard request.toolName == "ExitPlanMode",
-              let data = request.inputJSON.data(using: .utf8),
-              let input = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return PlanApproval(plan: input["plan"] as? String ?? "Plan is ready.")
+    private func flushAll() async {
+        flushTask = nil
+        for chatId in Array(chats.keys) {
+            flushChat(chatId)
+        }
+        publishSelection()
+    }
+
+    private func flushChat(_ chatId: String) {
+        updateChat(chatId) { runtime in
+            let flushed = StreamCoalescer.flush(liveText: runtime.liveText, pending: runtime.pendingStream)
+            runtime.liveText = flushed.liveText
+            runtime.pendingStream = flushed.pending
+        }
     }
 }

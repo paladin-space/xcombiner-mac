@@ -14,10 +14,22 @@ enum ChatCardKind: String, Codable, Sendable {
 }
 
 struct ChatCard: Identifiable, Hashable, Sendable {
-    var id: String { "\(kind.rawValue)-\(title)-\(detail)" }
+    var id: String { toolUseId ?? "\(kind.rawValue)-\(title)-\(detail)" }
     let kind: ChatCardKind
     let title: String
     let detail: String
+    var toolUseId: String? = nil
+    var input: String = ""
+    var output: String = ""
+    var isError: Bool = false
+    var filePath: String? = nil
+    var additions: Int? = nil
+    var deletions: Int? = nil
+}
+
+enum TranscriptStyle: String, CaseIterable, Sendable {
+    case compact
+    case detailed
 }
 
 struct ChatMessage: Identifiable, Hashable, Sendable {
@@ -25,6 +37,7 @@ struct ChatMessage: Identifiable, Hashable, Sendable {
     let role: String
     var text: String
     var cards: [ChatCard]
+    var timestamp: Date? = nil
 }
 
 struct SessionSummary: Identifiable, Hashable, Sendable {
@@ -88,4 +101,41 @@ enum CLISupport: Equatable, Sendable {
     case supported
     case warnNewerPatch(String)
     case unsupported(String)
+}
+
+struct CatalogModel: Equatable, Identifiable, Sendable {
+    var id: String { value }
+    let value: String
+    let resolvedModel: String
+    let displayName: String
+    let description: String
+    let overflow: Bool
+
+    func matches(_ modelName: String) -> Bool {
+        value == modelName || (!resolvedModel.isEmpty && resolvedModel == modelName)
+    }
+}
+
+enum ModelCatalog {
+    static let fallback: [CatalogModel] = [
+        CatalogModel(value: "haiku", resolvedModel: "", displayName: "Haiku", description: "", overflow: false),
+        CatalogModel(value: "sonnet", resolvedModel: "", displayName: "Sonnet", description: "", overflow: false),
+        CatalogModel(value: "opus", resolvedModel: "", displayName: "Opus", description: "", overflow: false),
+    ]
+
+    static func models(from live: [CatalogModel]) -> [CatalogModel] {
+        live.isEmpty ? fallback : live
+    }
+
+    static func primary(in models: [CatalogModel]) -> [CatalogModel] {
+        models.filter { !$0.overflow }
+    }
+
+    static func overflow(in models: [CatalogModel]) -> [CatalogModel] {
+        models.filter(\.overflow)
+    }
+
+    static func displayName(for modelName: String, in models: [CatalogModel]) -> String {
+        models.first { $0.matches(modelName) }?.displayName ?? modelName.capitalized
+    }
 }

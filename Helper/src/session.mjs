@@ -1,5 +1,7 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { randomUUID } from "node:crypto";
+import { cardsFromContent, toolResultsFromContent } from "./cards.mjs";
+import { readCatalog } from "./catalog.mjs";
 
 export class LiveSession {
   constructor({ key, options, emit }) {
@@ -11,6 +13,8 @@ export class LiveSession {
     this.query = null;
     this.sessionId = options.resume || null;
     this.closed = false;
+    this.initTools = [];
+    this.initPlugins = [];
   }
 
   start() {
@@ -24,6 +28,7 @@ export class LiveSession {
         effort: this.options.effort,
         permissionMode: this.options.permissionMode || "default",
         pathToClaudeCodeExecutable: this.options.cliPath,
+        env: { ...process.env },
         systemPrompt: { type: "preset", preset: "claude_code" },
         tools: { type: "preset", preset: "claude_code" },
         settingSources: ["user", "project", "local"],
@@ -47,6 +52,10 @@ export class LiveSession {
 
   async interrupt() {
     if (this.query?.interrupt) await this.query.interrupt();
+  }
+
+  async capabilities() {
+    return readCatalog(this);
   }
 
   async close() {
@@ -78,11 +87,18 @@ export class LiveSession {
     });
   }
 
+  rememberInit(event) {
+    if (event.type !== "system" || event.subtype !== "init") return;
+    this.initTools = Array.isArray(event.tools) ? event.tools : this.initTools;
+    this.initPlugins = Array.isArray(event.plugins) ? event.plugins : this.initPlugins;
+  }
+
   async pump() {
     try {
       for await (const event of this.query) {
         if (this.closed) break;
         this.sessionId = event.session_id || this.sessionId;
+        this.rememberInit(event);
         this.emit(mapEvent(this.key, event));
       }
     } catch (error) {
@@ -114,8 +130,20 @@ function mapEvent(sessionKey, event) {
       sessionKey,
       sessionId: event.session_id,
       text: textFromAssistant(event),
-      cards: cardsFromAssistant(event),
+      cards: cardsFromContent(event.message?.content),
+      error: event.error || null,
     };
+  }
+  if (event.type === "user") {
+    const results = toolResultsFromContent(event.message?.content);
+    if (results.length) {
+      return {
+        type: "toolResults",
+        sessionKey,
+        sessionId: event.session_id,
+        results,
+      };
+    }
   }
   if (event.type === "result") {
     return {
@@ -139,18 +167,6 @@ function textFromAssistant(event) {
   const content = event.message?.content;
   if (!Array.isArray(content)) return "";
   return content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
-}
-
-function cardsFromAssistant(event) {
-  const content = event.message?.content;
-  if (!Array.isArray(content)) return [];
-  return content
-    .filter((block) => block.type === "tool_use")
-    .map((block) => ({
-      kind: block.name === "Edit" || block.name === "Write" ? "edit" : "tool",
-      title: block.name,
-      detail: block.input?.command || block.input?.file_path || "",
-    }));
 }
 
 class MessageQueue {

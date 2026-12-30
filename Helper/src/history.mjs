@@ -1,4 +1,5 @@
 import { getSessionMessages, listSessions } from "@anthropic-ai/claude-agent-sdk";
+import { cardsFromContent, toolResultsFromContent } from "./cards.mjs";
 
 export async function listProjectSessions({ dir, limit = 50, offset = 0 }) {
   const sessions = await listSessions({ dir, limit, offset });
@@ -16,14 +17,25 @@ export async function loadSessionMessages({ sessionId, dir, limit = 40, offset =
   return messages.map(renderMessage);
 }
 
+export async function loadLatestSessionMessages({ sessionId, dir, limit = 120 }) {
+  const messages = await getSessionMessages(sessionId, { dir });
+  const offset = Math.max(0, messages.length - limit);
+  return {
+    total: messages.length,
+    offset,
+    messages: messages.slice(offset).map(renderMessage),
+  };
+}
+
 function renderMessage(message) {
-  const blocks = Array.isArray(message.message?.content) ? message.message.content : [];
+  const content = message.message?.content;
   return {
     uuid: message.uuid,
     type: message.type,
-    timestamp: message.timestamp || null,
-    text: textFromContent(message.message?.content),
-    cards: blocks.flatMap(cardFromBlock),
+    timestamp: message.timestamp ? Date.parse(message.timestamp) : null,
+    text: textFromContent(content),
+    cards: cardsFromContent(content),
+    toolResults: toolResultsFromContent(content),
   };
 }
 
@@ -36,40 +48,3 @@ function textFromContent(content) {
     .join("\n");
 }
 
-function cardFromBlock(block) {
-  if (!block || typeof block !== "object") return [];
-  if (block.type === "tool_use") {
-    return [{
-      kind: block.name === "Edit" || block.name === "Write" ? "edit" : "tool",
-      title: block.name || "Tool",
-      detail: summarizeInput(block.input),
-    }];
-  }
-  if (block.type === "tool_result") {
-    return [{
-      kind: "result",
-      title: "Result",
-      detail: summarizeResult(block.content),
-    }];
-  }
-  return [];
-}
-
-function summarizeInput(input) {
-  if (!input || typeof input !== "object") return "";
-  if (input.command) return String(input.command);
-  if (input.file_path) return String(input.file_path);
-  if (input.path) return String(input.path);
-  return Object.keys(input).slice(0, 4).join(", ");
-}
-
-function summarizeResult(content) {
-  if (typeof content === "string") return content.slice(0, 240);
-  if (Array.isArray(content)) {
-    return content
-      .map((item) => (typeof item === "string" ? item : item?.text || ""))
-      .join(" ")
-      .slice(0, 240);
-  }
-  return "";
-}

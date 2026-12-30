@@ -3,6 +3,7 @@ import Foundation
 enum HistoryPaging {
     static let pageSize = 40
     static let initialWindowPages = 3
+    static let initialWindowSize = pageSize * initialWindowPages
     static let scanCap = 2000
 
     static func nextOffset(loadedCount: Int) -> Int {

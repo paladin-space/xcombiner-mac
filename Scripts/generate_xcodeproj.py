@@ -37,6 +37,14 @@ ids = {
     "helper_ref": uid(25),
     "test_dependency": uid(26),
     "test_proxy": uid(27),
+    "node_script": uid(28),
+    "entitlements_ref": uid(29),
+    "swiftterm_package": uid(30),
+    "swiftterm_product": uid(31),
+    "swiftterm_build": uid(32),
+    "highlighter_package": uid(33),
+    "highlighter_product": uid(34),
+    "highlighter_build": uid(35),
 }
 
 file_ids = {}
@@ -50,6 +58,11 @@ for path in APP_SOURCES + TEST_SOURCES:
 
 def rel(path: Path) -> str:
     return str(path.relative_to(ROOT))
+
+def pbx(value: str) -> str:
+    if value and all(char.isalnum() or char in "._/" for char in value):
+        return value
+    return '"' + value.replace('"', '\\"') + '"'
 
 objects = []
 
@@ -70,6 +83,10 @@ objects.append(f"""
 			productRefGroup = {ids['products']} /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
+			packageReferences = (
+				{ids['swiftterm_package']} /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				{ids['highlighter_package']} /* XCRemoteSwiftPackageReference "HighlighterSwift" */,
+			);
 			targets = (
 				{ids['app_target']} /* XCombiner */,
 				{ids['test_target']} /* XCombinerTests */,
@@ -87,6 +104,7 @@ objects.append(f"""
 				{ids['app_group']} /* XCombiner */,
 				{ids['test_group']} /* XCombinerTests */,
 				{ids['helper_ref']} /* Helper */,
+				{ids['entitlements_ref']} /* XCombiner.entitlements */,
 				{ids['products']} /* Products */,
 			);
 			sourceTree = "<group>";
@@ -122,6 +140,12 @@ objects.append(f"""
 			path = Helper;
 			sourceTree = "<group>";
 		}};
+		{ids['entitlements_ref']} /* XCombiner.entitlements */ = {{
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = XCombiner/XCombiner.entitlements;
+			sourceTree = "<group>";
+		}};
 		{ids['app_product']} /* XCombiner.app */ = {{
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
@@ -143,8 +167,8 @@ for path in APP_SOURCES + TEST_SOURCES:
 		{file_ids[path]} /* {path.name} */ = {{
 			isa = PBXFileReference;
 			lastKnownFileType = sourcecode.swift;
-			name = {path.name};
-			path = {rel(path)};
+			name = {pbx(path.name)};
+			path = {pbx(rel(path))};
 			sourceTree = "<group>";
 		}};
 		{build_ids[path]} /* {path.name} in Sources */ = {{
@@ -184,6 +208,8 @@ objects.append(f"""
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				{ids['swiftterm_build']} /* SwiftTerm in Frameworks */,
+				{ids['highlighter_build']} /* Highlighter in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		}};
@@ -213,6 +239,25 @@ objects.append(f"""
 			shellPath = /bin/sh;
 			shellScript = "set -euo pipefail\\nDEST=\\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Helper\\"\\nmkdir -p \\"$DEST\\"\\nrsync -a --delete --exclude node_modules --exclude package-lock.json \\"$SRCROOT/Helper/\\" \\"$DEST/\\"\\nif [ -d \\"$SRCROOT/Helper/node_modules\\" ]; then rsync -a \\"$SRCROOT/Helper/node_modules\\" \\"$DEST/\\"; fi\\n";
 		}};
+		{ids['node_script']} /* Copy Node */ = {{
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Copy Node";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\\nSRC=\\"$SRCROOT/Vendor/node\\"\\nDEST=\\"$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH/node\\"\\nif [ -x \\"$SRC\\" ]; then\\n  mkdir -p \\"$(dirname \\"$DEST\\")\\"\\n  if [ -e \\"$DEST\\" ]; then\\n    pids=$(/usr/sbin/lsof -t \\"$DEST\\" 2>/dev/null || true)\\n    if [ -n \\"$pids\\" ]; then kill $pids || true; sleep 0.2; fi\\n  fi\\n  cp \\"$SRC\\" \\"$DEST\\"\\n  chmod +x \\"$DEST\\"\\nfi\\n";
+		}};
 """)
 
 objects.append(f"""
@@ -224,12 +269,17 @@ objects.append(f"""
 				{ids['app_frameworks']} /* Frameworks */,
 				{ids['app_resources']} /* Resources */,
 				{ids['helper_script']} /* Copy Helper */,
+				{ids['node_script']} /* Copy Node */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 			);
 			name = XCombiner;
+			packageProductDependencies = (
+				{ids['swiftterm_product']} /* SwiftTerm */,
+				{ids['highlighter_product']} /* Highlighter */,
+			);
 			productName = XCombiner;
 			productReference = {ids['app_product']} /* XCombiner.app */;
 			productType = "com.apple.product-type.application";
@@ -257,18 +307,23 @@ common_project = """
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ENABLE_MODULES = YES;
 				COPY_PHASE_STRIP = NO;
+				ARCHS = arm64;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 6.0;
 """
 
 app_settings = """
+				CODE_SIGN_ENTITLEMENTS = XCombiner/XCombiner.entitlements;
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = XCombiner;
+				MARKETING_VERSION = 0.1.0;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_LSMinimumSystemVersion = "14.0";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "MIT License";
@@ -317,6 +372,42 @@ objects.append(f"""
 			isa = PBXTargetDependency;
 			target = {ids['app_target']} /* XCombiner */;
 			targetProxy = {ids['test_proxy']} /* PBXContainerItemProxy */;
+		}};
+""")
+objects.append(f"""
+		{ids['swiftterm_build']} /* SwiftTerm in Frameworks */ = {{
+			isa = PBXBuildFile;
+			productRef = {ids['swiftterm_product']} /* SwiftTerm */;
+		}};
+		{ids['swiftterm_package']} /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {{
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm.git";
+			requirement = {{
+				kind = exactVersion;
+				version = 1.99.6;
+			}};
+		}};
+		{ids['swiftterm_product']} /* SwiftTerm */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {ids['swiftterm_package']} /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		}};
+		{ids['highlighter_build']} /* Highlighter in Frameworks */ = {{
+			isa = PBXBuildFile;
+			productRef = {ids['highlighter_product']} /* Highlighter */;
+		}};
+		{ids['highlighter_package']} /* XCRemoteSwiftPackageReference "HighlighterSwift" */ = {{
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/smittytone/HighlighterSwift.git";
+			requirement = {{
+				kind = exactVersion;
+				version = 4.0.0;
+			}};
+		}};
+		{ids['highlighter_product']} /* Highlighter */ = {{
+			isa = XCSwiftPackageProductDependency;
+			package = {ids['highlighter_package']} /* XCRemoteSwiftPackageReference "HighlighterSwift" */;
+			productName = Highlighter;
 		}};
 """)
 objects.append(config_block(ids["project_debug"], "Debug", common_project + "\n				SWIFT_OPTIMIZATION_LEVEL = \"-Onone\";\n				DEBUG_INFORMATION_FORMAT = dwarf;"))

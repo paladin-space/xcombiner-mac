@@ -34,4 +34,8 @@ enum AppSupportPaths {
     static func sessionLock(sessionId: String) -> URL {
         root().appendingPathComponent("locks/\(sessionId).lock")
     }
+
+    static func notesDatabase() -> URL {
+        root().appendingPathComponent("notes.sqlite")
+    }
 }

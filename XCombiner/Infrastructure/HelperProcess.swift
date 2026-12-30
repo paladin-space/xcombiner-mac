@@ -26,6 +26,7 @@ final class HelperProcess: @unchecked Sendable {
             process.executableURL = URL(fileURLWithPath: nodePath)
             process.arguments = [helperRoot.appendingPathComponent("src/main.mjs").path]
             process.currentDirectoryURL = helperRoot
+            process.environment = ProcessPath.environment()
             let stdinPipe = Pipe()
             let stdoutPipe = Pipe()
             process.standardInput = stdinPipe

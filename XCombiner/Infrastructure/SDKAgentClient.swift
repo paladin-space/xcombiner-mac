@@ -5,6 +5,7 @@ actor SDKAgentClient: AgentClient {
     private let cliPath: String
     private var continuations: [String: AsyncStream<AgentEvent>.Continuation] = [:]
     private var sessionLocks: [String: FileLock] = [:]
+    private var sessionIdByKey: [String: String] = [:]
 
     init(helper: HelperProcess, cliPath: String) {
         self.helper = helper
@@ -43,10 +44,27 @@ actor SDKAgentClient: AgentClient {
         return rows.map(Self.parseMessage)
     }
 
+    func loadLatestMessages(sessionId: String, in directory: URL, limit: Int) async throws -> HistoryTail {
+        await prepare()
+        let response = try await helper.request([
+            "type": "getLatestSessionMessages",
+            "sessionId": sessionId,
+            "dir": directory.path,
+            "limit": limit,
+        ])
+        let rows = response["messages"] as? [[String: Any]] ?? []
+        return HistoryTail(
+            messages: rows.map(Self.parseMessage),
+            offset: Self.intValue(response["offset"]) ?? 0,
+            total: Self.intValue(response["total"]) ?? rows.count
+        )
+    }
+
     func startSession(_ request: StartSessionRequest) async throws -> AsyncStream<AgentEvent> {
         await prepare()
-        if let resume = request.resumeSessionId {
+        if let resume = request.resumeSessionId, !request.fork {
             try acquireSessionLock(resume)
+            sessionIdByKey[request.sessionKey] = resume
         }
         let (stream, continuation) = AsyncStream<AgentEvent>.makeStream()
         continuations[request.sessionKey] = continuation
@@ -89,7 +107,67 @@ actor SDKAgentClient: AgentClient {
         try helper.send(["type": "close", "sessionKey": sessionKey])
         continuations[sessionKey]?.finish()
         continuations[sessionKey] = nil
-        sessionLocks[sessionKey] = nil
+        if let sessionId = sessionIdByKey.removeValue(forKey: sessionKey) {
+            sessionLocks[sessionId] = nil
+        }
+    }
+
+    func capabilities(sessionKey: String) async throws -> SessionCatalog {
+        await prepare()
+        let response = try await helper.request([
+            "type": "capabilities",
+            "sessionKey": sessionKey,
+        ])
+        return Self.parseCatalog(response)
+    }
+
+    func listModels(in directory: URL) async throws -> [CatalogModel] {
+        await prepare()
+        let response = try await helper.request([
+            "type": "listModels",
+            "cwd": directory.path,
+            "cliPath": cliPath,
+        ])
+        if (response["type"] as? String) == "error" {
+            let message = response["message"] as? String ?? "The model list could not be loaded."
+            throw NSError(domain: "XCombiner", code: 7, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        return Self.parseModels(response)
+    }
+
+    func summarize(prompt: String, systemPrompt: String, cwd: URL, model: String, effort: String) async throws -> String {
+        await prepare()
+        let response = try await helper.request([
+            "type": "summarize",
+            "prompt": prompt,
+            "systemPrompt": systemPrompt,
+            "cwd": cwd.path,
+            "model": model,
+            "effort": effort,
+            "cliPath": cliPath,
+        ])
+        if (response["type"] as? String) == "error" {
+            let message = response["message"] as? String ?? "Notes could not be summarized."
+            throw NSError(domain: "XCombiner", code: 5, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        let text = (response["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !text.isEmpty else {
+            throw NSError(domain: "XCombiner", code: 6, userInfo: [NSLocalizedDescriptionKey: "The summary agent returned an empty result."])
+        }
+        return text
+    }
+
+    func loadUsage() async throws -> UsageSnapshot {
+        await prepare()
+        let response = try await helper.request([
+            "type": "getUsage",
+            "cliPath": cliPath,
+        ])
+        if (response["type"] as? String) == "error" {
+            let message = response["message"] as? String ?? "Usage could not be loaded."
+            throw NSError(domain: "XCombiner", code: 8, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        return UsageSnapshot.parse(response)
     }
 
     private func acquireSessionLock(_ sessionId: String) throws {
@@ -112,6 +190,9 @@ actor SDKAgentClient: AgentClient {
             return
         }
         guard let sessionKey = payload["sessionKey"] as? String else { return }
+        if let sessionId = payload["sessionId"] as? String {
+            sessionIdByKey[sessionKey] = sessionId
+        }
         continuations[sessionKey]?.yield(Self.parseEvent(payload, sessionKey: sessionKey))
     }
 
@@ -153,6 +234,63 @@ actor SDKAgentClient: AgentClient {
         }
     }
 
+    nonisolated static func parseModels(_ response: [String: Any]) -> [CatalogModel] {
+        (response["models"] as? [[String: Any]] ?? []).compactMap { row in
+            guard let value = row["value"] as? String, !value.isEmpty else { return nil }
+            return CatalogModel(
+                value: value,
+                resolvedModel: row["resolvedModel"] as? String ?? "",
+                displayName: row["displayName"] as? String ?? value,
+                description: row["description"] as? String ?? "",
+                overflow: row["overflow"] as? Bool ?? false
+            )
+        }
+    }
+
+    nonisolated static func parseCatalog(_ response: [String: Any]) -> SessionCatalog {
+        let servers = (response["servers"] as? [[String: Any]] ?? []).map { row -> CatalogMCPServer in
+            let name = row["name"] as? String ?? ""
+            let tools = (row["tools"] as? [[String: Any]] ?? []).map { tool in
+                CatalogTool(
+                    name: tool["name"] as? String ?? "",
+                    description: tool["description"] as? String ?? "",
+                    server: name
+                )
+            }
+            return CatalogMCPServer(
+                name: name,
+                status: row["status"] as? String ?? "",
+                source: row["source"] as? String ?? "",
+                tools: tools
+            )
+        }
+        return SessionCatalog(
+            commands: (response["commands"] as? [[String: Any]] ?? []).compactMap { row in
+                guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+                return CatalogCommand(
+                    name: name,
+                    description: row["description"] as? String ?? "",
+                    argumentHint: row["argumentHint"] as? String ?? "",
+                    aliases: row["aliases"] as? [String] ?? [],
+                    builtin: row["builtin"] as? Bool ?? false
+                )
+            },
+            tools: (response["tools"] as? [[String: Any]] ?? []).compactMap { row in
+                guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+                return CatalogTool(
+                    name: name,
+                    description: row["description"] as? String ?? "",
+                    server: row["server"] as? String ?? ""
+                )
+            },
+            servers: servers,
+            plugins: (response["plugins"] as? [[String: Any]] ?? []).compactMap { row in
+                guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+                return CatalogPlugin(name: name, version: row["version"] as? String ?? "")
+            }
+        )
+    }
+
     private static func parseSummary(_ row: [String: Any]) -> SessionSummary? {
         guard let sessionId = row["sessionId"] as? String else { return nil }
         let millis = row["lastModified"] as? Double ?? 0
@@ -169,18 +307,39 @@ actor SDKAgentClient: AgentClient {
     }
 
     private static func parseMessage(_ row: [String: Any]) -> ChatMessage {
-        let cards = (row["cards"] as? [[String: Any]] ?? []).map { card in
+        var cards = (row["cards"] as? [[String: Any]] ?? []).map(Self.parseCard)
+        let results = (row["toolResults"] as? [[String: Any]] ?? []).map { result in
             ChatCard(
-                kind: ChatCardKind(rawValue: card["kind"] as? String ?? "tool") ?? .tool,
-                title: card["title"] as? String ?? "Tool",
-                detail: card["detail"] as? String ?? ""
+                kind: .result,
+                title: "Result",
+                detail: "",
+                toolUseId: result["toolUseId"] as? String,
+                output: result["output"] as? String ?? "",
+                isError: result["isError"] as? Bool ?? false
             )
         }
+        cards.append(contentsOf: results)
         return ChatMessage(
             id: row["uuid"] as? String ?? UUID().uuidString,
             role: row["type"] as? String ?? "assistant",
             text: row["text"] as? String ?? "",
-            cards: cards
+            cards: cards,
+            timestamp: Self.parseTimestamp(row["timestamp"])
+        )
+    }
+
+    private static func parseCard(_ card: [String: Any]) -> ChatCard {
+        ChatCard(
+            kind: ChatCardKind(rawValue: card["kind"] as? String ?? "tool") ?? .tool,
+            title: card["title"] as? String ?? "Tool",
+            detail: card["detail"] as? String ?? "",
+            toolUseId: card["toolUseId"] as? String,
+            input: card["input"] as? String ?? "",
+            output: card["output"] as? String ?? "",
+            isError: card["isError"] as? Bool ?? false,
+            filePath: card["filePath"] as? String,
+            additions: Self.intValue(card["additions"]),
+            deletions: Self.intValue(card["deletions"])
         )
     }
 
@@ -191,14 +350,21 @@ actor SDKAgentClient: AgentClient {
         case "stream":
             return .stream(sessionKey: sessionKey, sessionId: payload["sessionId"] as? String, text: payload["text"] as? String ?? "")
         case "assistant":
-            let cards = (payload["cards"] as? [[String: Any]] ?? []).map {
-                ChatCard(
-                    kind: ChatCardKind(rawValue: $0["kind"] as? String ?? "tool") ?? .tool,
-                    title: $0["title"] as? String ?? "Tool",
-                    detail: $0["detail"] as? String ?? ""
+            let cards = (payload["cards"] as? [[String: Any]] ?? []).map(Self.parseCard)
+            var text = payload["text"] as? String ?? ""
+            if text.isEmpty, let error = payload["error"] as? String, !error.isEmpty {
+                text = error
+            }
+            return .assistant(sessionKey: sessionKey, sessionId: payload["sessionId"] as? String, text: text, cards: cards)
+        case "toolResults":
+            let results = (payload["results"] as? [[String: Any]] ?? []).map {
+                ToolResult(
+                    toolUseId: $0["toolUseId"] as? String ?? "",
+                    output: $0["output"] as? String ?? "",
+                    isError: $0["isError"] as? Bool ?? false
                 )
             }
-            return .assistant(sessionKey: sessionKey, sessionId: payload["sessionId"] as? String, text: payload["text"] as? String ?? "", cards: cards)
+            return .toolResults(sessionKey: sessionKey, results: results)
         case "permission":
             return .permission(parsePermission(payload, sessionKey: sessionKey))
         case "result":
@@ -208,6 +374,23 @@ actor SDKAgentClient: AgentClient {
         default:
             return .stream(sessionKey: sessionKey, sessionId: payload["sessionId"] as? String, text: "")
         }
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let int = value as? Int { return int }
+        return (value as? NSNumber)?.intValue
+    }
+
+    private static func parseTimestamp(_ value: Any?) -> Date? {
+        if let millis = value as? Double {
+            return Date(timeIntervalSince1970: millis / 1000)
+        }
+        if let iso = value as? String {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
+        }
+        return nil
     }
 
     private static func parsePermission(_ payload: [String: Any], sessionKey: String) -> PermissionRequest {

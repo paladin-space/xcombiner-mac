@@ -5,6 +5,7 @@ build/
 xcuserdata/
 .swiftpm/
 Helper/node_modules/
+Vendor/
 *.moved-aside
 *.hmap
 *.ipa
